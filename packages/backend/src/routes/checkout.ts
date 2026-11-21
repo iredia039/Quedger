@@ -464,9 +464,8 @@ webhookRouter.post('/paystack', async (req: Request, res: Response) => {
   const signature = req.headers['x-paystack-signature'];
 
   if (typeof signature !== 'string' || signature.length === 0) {
-    // Always return 200 to Paystack to prevent retry storms, but don't process
     console.warn('[webhook] missing Paystack signature header');
-    return res.status(200).json({ ok: true });
+    return res.status(401).json({ ok: false });
   }
 
   // req.body should be the raw Buffer (app.ts must use express.raw for this route)
@@ -474,14 +473,14 @@ webhookRouter.post('/paystack', async (req: Request, res: Response) => {
 
   if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
     console.warn('[webhook] empty or non-buffer body');
-    return res.status(200).json({ ok: true });
+    return res.status(400).json({ ok: false });
   }
 
   // Verify signature
   const isValid = verifyPaystackWebhookSignature(rawBody, signature);
   if (!isValid) {
     console.warn('[webhook] invalid Paystack signature — request rejected');
-    return res.status(200).json({ ok: true }); // Return 200 to prevent Paystack retrying
+    return res.status(401).json({ ok: false });
   }
 
   let event: PaystackWebhookEvent;
@@ -489,7 +488,7 @@ webhookRouter.post('/paystack', async (req: Request, res: Response) => {
     event = JSON.parse(rawBody.toString('utf8')) as PaystackWebhookEvent;
   } catch {
     console.warn('[webhook] could not parse webhook body');
-    return res.status(200).json({ ok: true });
+    return res.status(400).json({ ok: false });
   }
 
   try {

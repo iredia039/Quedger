@@ -1,0 +1,8 @@
+{
+  "build": {
+    "cmd": "pnpm --filter @store/shared build && pnpm --filter @store/backend build"
+  },
+  "deploy": {
+    "startCmd": "node packages/backend/dist/server.js"
+  }
+}

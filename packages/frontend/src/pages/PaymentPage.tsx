@@ -53,34 +53,29 @@ export function PaymentPage() {
     setInitializingPayment(false);
   }, [token, initializingPayment]);
 
-  const scheduleNextPoll = useCallback((currentStatus: string) => {
-    if (isTerminal(currentStatus)) return;
+  // Initial fetch on mount (re-runs only if the token changes).
+  useEffect(() => {
+    void fetchStatus();
+    return () => { if (pollTimerRef.current) clearTimeout(pollTimerRef.current); };
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Schedule the next poll whenever the *current* status changes.
+  // Reacting to paymentStatus directly (not via a callback that closes over it)
+  // eliminates the stale-closure bug where scheduleNextPoll could re-queue a
+  // poll even after the status had transitioned to a terminal value.
+  useEffect(() => {
+    if (!paymentStatus || isTerminal(paymentStatus.status)) return;
+
     if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+
     const elapsed = Date.now() - startTimeRef.current;
     if (elapsed > STOP_POLL_TIMEOUT_MS) return;
+
     const interval = elapsed > 2 * 60 * 1000 ? SLOW_POLL_MS : POLL_INTERVAL_MS;
-    pollTimerRef.current = setTimeout(async () => {
-      await fetchStatus();
-      if (paymentStatus && !isTerminal(paymentStatus.status)) {
-        scheduleNextPoll(paymentStatus.status);
-      }
-    }, interval);
-  }, [fetchStatus, paymentStatus]);
+    pollTimerRef.current = setTimeout(() => { void fetchStatus(); }, interval);
 
-  useEffect(() => {
-    fetchStatus();
     return () => { if (pollTimerRef.current) clearTimeout(pollTimerRef.current); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
-
-  useEffect(() => {
-    if (!paymentStatus) return;
-    if (!isTerminal(paymentStatus.status)) {
-      scheduleNextPoll(paymentStatus.status);
-    }
-    return () => { if (pollTimerRef.current) clearTimeout(pollTimerRef.current); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentStatus?.status]);
+  }, [paymentStatus, fetchStatus]);
 
   if (loading) {
     return (

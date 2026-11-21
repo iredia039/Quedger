@@ -2,13 +2,14 @@ import { Router, Request, Response, IRouter } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { ApiSuccess, ApiError, PaginatedData, ProductStatus, InventoryAlerts, RestockRecommendations } from '@store/shared';
 import type { AssistantQuery, AssistantResponse } from '@store/shared';
-import { SUPPORTED_CURRENCIES, MAX_LENGTHS, DEFAULT_CURRENCY } from '@store/shared';
+import { SUPPORTED_CURRENCIES, MAX_LENGTHS } from '@store/shared';
 import { isUuid, isNonEmptyString, isNonNegativeInt, isOneOf } from '@store/shared';
 import {
   requireAuth, loadUser, requireStore,
   checkStoreOwnership, denyResourceAccess,
 } from '../auth/middleware.js';
 import { query } from '../db/pool.js';
+import { config } from '../config.js';
 import { getStore, updateStore } from '../services/storeService.js';
 import { listProducts, getProduct, createProduct, updateProduct, archiveProduct, deleteProduct } from '../services/productService.js';
 import { getInventorySummary, adjustStock, getInventoryAnalytics, getInventoryAlerts, getRestockRecommendations } from '../services/inventoryService.js';
@@ -154,7 +155,7 @@ function isSafeImageUrl(value: unknown): boolean {
   if (typeof value !== 'string' || value.length > 2048) return false;
   try {
     const parsed = new URL(value);
-    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    return parsed.protocol === 'https:' &&
       parsed.username.length === 0 && parsed.password.length === 0;
   } catch {
     return false;
@@ -197,7 +198,7 @@ apiRouter.post('/products', async (req: Request, res: Response) => {
     return res.status(400).json(body);
   }
   if (image_url !== undefined && !isSafeImageUrl(image_url)) {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTP or HTTPS URL of at most 2048 characters.' };
+    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTPS URL of at most 2048 characters.' };
     return res.status(400).json(body);
   }
   if (idempotency_key !== undefined && !isUuid(idempotency_key)) {
@@ -296,7 +297,7 @@ apiRouter.patch('/products/:id', async (req: Request, res: Response) => {
       return res.status(400).json(body);
     }
     if (image_url !== undefined && !isSafeImageUrl(image_url)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTP or HTTPS URL of at most 2048 characters.' };
+      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTPS URL of at most 2048 characters.' };
       return res.status(400).json(body);
     }
     if (price_cents !== undefined && !isNonNegativeInt(price_cents)) {
@@ -381,7 +382,7 @@ apiRouter.put('/products/:id', async (req: Request, res: Response) => {
       return res.status(400).json(body);
     }
     if (image_url !== undefined && !isSafeImageUrl(image_url)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTP or HTTPS URL of at most 2048 characters.' };
+      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTPS URL of at most 2048 characters.' };
       return res.status(400).json(body);
     }
     if (name !== undefined && !isNonEmptyString(name, MAX_LENGTHS.productName)) {
@@ -625,80 +626,6 @@ apiRouter.get('/orders/:id', async (req: Request, res: Response) => {
   }
 });
 
-apiRouter.post('/orders', async (req: Request, res: Response) => {
-  const storeId = req.user!.storeId!;
-  const { reference, total_cents, currency, customer_name, customer_email, status } = req.body;
-
-  if (!isNonEmptyString(reference, MAX_LENGTHS.orderReference)) {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: `Order reference is required (1–${MAX_LENGTHS.orderReference} chars).` };
-    return res.status(400).json(body);
-  }
-  if (!isNonNegativeInt(total_cents)) {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'total_cents must be a non-negative integer.' };
-    return res.status(400).json(body);
-  }
-
-  const finalCurrency = isOneOf(currency, SUPPORTED_CURRENCIES) ? currency : DEFAULT_CURRENCY;
-  const allowedOrderStatuses = ['pending', 'confirmed', 'cancelled', 'refunded'] as const;
-  const finalStatus = isOneOf(status, allowedOrderStatuses) ? status : 'pending';
-
-  try {
-    const result = await query(
-      `INSERT INTO orders (store_id, reference, status, total_cents, currency, customer_name, customer_email)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, store_id, reference, status, total_cents, currency, customer_name, customer_email, created_at, updated_at`,
-      [storeId, reference, finalStatus, total_cents, finalCurrency, customer_name ?? null, customer_email ?? null],
-    );
-    const body: ApiSuccess<(typeof result.rows)[0]> = { ok: true, data: result.rows[0]! };
-    res.status(201).json(body);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('duplicate key') && msg.includes('reference')) {
-      const body: ApiError = { ok: false, code: 'CONFLICT', message: 'Order reference already exists.' };
-      return res.status(409).json(body);
-    }
-    console.error('[orders] create error:', msg);
-    const body: ApiError = { ok: false, code: 'INTERNAL_ERROR', message: 'Failed to create order.' };
-    res.status(500).json(body);
-  }
-});
-
-apiRouter.patch('/orders/:id/status', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const { status } = req.body;
-  const allowedOrderStatuses = ['pending', 'confirmed', 'cancelled', 'refunded'] as const;
-
-  if (!isUuid(id)) {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid order ID.' };
-    return res.status(400).json(body);
-  }
-
-  if (!isOneOf(status, allowedOrderStatuses)) {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'Status must be one of: pending, confirmed, cancelled, refunded.' };
-    return res.status(400).json(body);
-  }
-  try {
-    const ownerCheck = await query('SELECT store_id FROM orders WHERE id = $1', [id]);
-    if (ownerCheck.rows.length === 0) {
-      const body: ApiError = { ok: false, code: 'NOT_FOUND', message: 'Order not found.' };
-      return res.status(404).json(body);
-    }
-    if (!checkStoreOwnership(ownerCheck.rows[0]!.store_id, req.user?.storeId)) return denyResourceAccess(res);
-
-    const result = await query(
-      `UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, store_id, reference, status, total_cents, currency, customer_name, customer_email, created_at, updated_at`,
-      [status, id],
-    );
-    const body: ApiSuccess<(typeof result.rows)[0]> = { ok: true, data: result.rows[0]! };
-    res.status(200).json(body);
-  } catch (err) {
-    console.error('[orders] status error:', err instanceof Error ? err.message : String(err));
-    const body: ApiError = { ok: false, code: 'INTERNAL_ERROR', message: 'Failed to update order status.' };
-    res.status(500).json(body);
-  }
-});
-
 // ---------------------------------------------------------------------------
 // Transactions (paginated, read-only)
 // ---------------------------------------------------------------------------
@@ -780,7 +707,7 @@ apiRouter.get('/transactions/:id', async (req: Request, res: Response) => {
 const assistantRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 20,
-  skip: () => (process.env['NODE_ENV'] ?? 'development') === 'test',
+  skip: () => config.env === 'test',
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, code: 'RATE_LIMITED', message: 'Too many AI assistant requests. Please try again later.' },

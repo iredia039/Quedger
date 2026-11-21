@@ -328,8 +328,10 @@ export async function processPaystackWebhook(event: PaystackWebhookEvent): Promi
         expected: txn.amount_cents,
         received: amount,
       });
-      await client.query('UPDATE transactions SET status = $1, updated_at = NOW() WHERE id = $2', ['failed', txn.id]);
-      await client.query('COMMIT');
+      // Do NOT mutate the transaction — a forged or replayed event with a wrong
+      // amount must not permanently block the legitimate payment for this order.
+      // Log for investigation and return without changing state.
+      await client.query('ROLLBACK');
       return;
     }
 
@@ -339,8 +341,8 @@ export async function processPaystackWebhook(event: PaystackWebhookEvent): Promi
         expected: txn.currency,
         received: currency,
       });
-      await client.query('UPDATE transactions SET status = $1, updated_at = NOW() WHERE id = $2', ['failed', txn.id]);
-      await client.query('COMMIT');
+      // Same reasoning: do not mutate state on a mismatched event.
+      await client.query('ROLLBACK');
       return;
     }
 

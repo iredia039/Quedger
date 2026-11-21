@@ -6,6 +6,8 @@ node_modules/
 # Build output
 dist/
 build/
+**/dist/
+**/build/
 
 # Environment — never commit real env files
 .env
@@ -39,4 +41,3 @@ coverage/
 *.tmp
 *.temp
 AGENTS.md
-README.md

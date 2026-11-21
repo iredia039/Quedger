@@ -46,8 +46,11 @@ export function sessionMiddleware(): RequestHandler {
     rolling: true, // Reset expiration on each request
     cookie: {
       httpOnly: true,
-      secure: config.env === 'production', // Secure in production (HTTPS)
-      sameSite: 'lax',
+      // Secure is required when SameSite=None (cross-origin) and strongly recommended in production.
+      secure: config.env === 'production',
+      // Use SameSite=None when the frontend and backend are on different origins (e.g. Vercel + Railway).
+      // SameSite=None requires Secure=true; browsers reject None cookies over HTTP.
+      sameSite: config.crossOrigin ? 'none' : 'lax',
       maxAge: config.sessionMaxAge * 1000, // Convert seconds to milliseconds
       path: '/',
     },

@@ -1,2 +1,6 @@
 packages:
   - 'packages/*'
+
+# argon2 needs its native binding install step for reliable password hashing.
+onlyBuiltDependencies:
+  - argon2

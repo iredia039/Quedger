@@ -1,0 +1,25 @@
+# Nixpacks build configuration for the Store backend on Railway.
+# Builds from the monorepo root; only the backend package is deployed.
+
+[phases.setup]
+nixPkgs = ["nodejs_20", "python3", "gcc", "gnumake"]
+
+[phases.install]
+cmds = [
+  # Install pnpm globally
+  "npm install -g pnpm@10",
+  # Install all workspace dependencies (needed to build shared and backend)
+  # --frozen-lockfile ensures reproducible installs
+  "pnpm install --frozen-lockfile"
+]
+
+[phases.build]
+cmds = [
+  # Build the shared package first (backend imports from it)
+  "pnpm --filter @store/shared build",
+  # Build the backend
+  "pnpm --filter @store/backend build"
+]
+
+[start]
+cmd = "node packages/backend/dist/server.js"

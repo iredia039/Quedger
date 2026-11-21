@@ -52,6 +52,11 @@ export const config = {
   // CORS — only the listed origin(s) are allowed
   corsOrigin: optional('CORS_ORIGIN', 'http://localhost:5173'),
 
+  // Set to true when the frontend and backend are on different origins (e.g. Vercel + Railway).
+  // Switches session and CSRF cookies to SameSite=None; Secure so browsers send them cross-origin.
+  // Must only be enabled with HTTPS on both ends.
+  crossOrigin: optionalBool('CROSS_ORIGIN_COOKIES', false),
+
   // Session security
   sessionSecret: required('SESSION_SECRET'),
   sessionCookieName: optional('SESSION_COOKIE_NAME', 'store.sid'),

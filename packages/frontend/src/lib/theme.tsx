@@ -1,3 +1,11 @@
+/**
+ * Theme provider — persists light/dark preference in localStorage.
+ *
+ * localStorage is used here exclusively for the non-sensitive UI theme
+ * preference. No authentication tokens, session secrets, or personal data
+ * are ever stored in localStorage.
+ */
+
 import {
   createContext,
   useContext,

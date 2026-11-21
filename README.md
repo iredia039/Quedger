@@ -1,0 +1,1010 @@
+# Store
+
+A fintech-style demonstration merchant management and point-of-sale platform. Store provides a merchant dashboard, product catalogue, order management, QR-code-based checkout, transaction history, inventory alerts, and a read-only AI analytics assistant. Paystack is implemented in test mode only; real payments are disabled.
+
+> **Demo disclaimer:** All payments use Paystack sandbox/test mode. Store does not process real money, transfer real funds, or connect to a live payment provider. It is not certified or ready for production financial use without a separate security review, production Paystack configuration, and regulatory assessment.
+
+---
+
+## Sales analytics (Day 7)
+
+The merchant dashboard includes a deterministic sales analytics panel with no AI-generated figures. All numbers come directly from PostgreSQL aggregation over the store's own data.
+
+### Supported metrics
+
+| Metric | Definition |
+|---|---|
+| Revenue | Sum of `total_cents` for completed orders — orders in `confirmed` status with at least one `paid` transaction. No discounts, taxes, fees, or partial refunds are tracked by the current schema. |
+| Completed orders | Count of distinct qualifying orders in the selected period. |
+| Average order value | Revenue ÷ completed order count, rounded to the nearest minor unit. Zero when there are no sales. |
+| Period comparison | Revenue, order count, and average order value for the immediately preceding equivalent period of the same length. |
+| Revenue change % | `(current – previous) / previous × 100`, rounded to one decimal. Null when the previous period has no sales. |
+| Daily breakdown | Revenue and order count for each calendar day in the selected range. Days with zero sales are included. |
+| Best-selling products | Up to 5 products with the highest units sold, then by revenue, then alphabetically. |
+| Slowest-selling products | Up to 5 products with the lowest units sold (among products that sold at least once). |
+
+Deleted products retain their historical contribution via the `order_items` snapshot (the `product_name` column is set at order time and never updated when a product is removed).
+
+### Metric trustworthiness
+
+A "completed sale" is an order that is **both**:
+- In `orders.status = 'confirmed'`
+- Joined to at least one transaction in `transactions.status = 'paid'`
+
+The transaction record is the trusted proof of payment. An order that was manually confirmed without a verified webhook payment does not appear as revenue. Pending, failed, cancelled, refunded, and unverified orders are excluded.
+
+### Date-range selector
+
+- **Preset buttons:** Today, Last 7 days (default), Last 30 days.
+- **Custom range:** Any start/end pair from 1 to 366 days.
+- **Validation:** Start must be ≤ end. Both dates must be real calendar dates. Preset and custom dates cannot be combined.
+- The backend also rejects invalid inputs with a `400 VALIDATION_ERROR`.
+
+### Timezone policy
+
+All date boundaries and daily groupings use a single server-configured IANA timezone (`ANALYTICS_TIMEZONE` environment variable, defaulting to `Africa/Lagos`). The browser's local time is never used. All analytics responses include the `timezone` field in the `range` object so the frontend can display it alongside dates.
+
+**Example:** A sale payment recorded at `2026-02-28T23:30:00Z` falls on `2026-03-01` in Africa/Lagos (UTC+1) and is included in the `2026-03-01` to `2026-03-07` period accordingly.
+
+### Limitations
+
+- Only orders in the store's current default currency (NGN for new stores) are included. Multi-currency totals are never summed together.
+- There is no discount, tax, fee, or refund tracking in the current schema. Revenue is the raw order total.
+- No stock reservation exists: the same product can appear in multiple unconfirmed orders. Only webhook-confirmed payments decrement stock and are counted as sales.
+- The analytics service uses only data from the store owned by the authenticated merchant. No `storeId` query parameter is accepted — passing one is silently ignored, so merchants cannot access another store's analytics.
+- If Paystack is not configured (`PAYSTACK_SECRET_KEY` missing), new payments cannot be webhook-verified and will not appear as completed sales. The `limitations` array in every analytics response includes a note when Paystack is unconfigured.
+
+### API endpoint
+
+```
+GET /api/analytics/sales
+Authorization: session cookie (authenticated merchant only)
+
+Query parameters (optional):
+  preset   "today" | "7d" | "30d"
+  start    YYYY-MM-DD  (custom range start, inclusive)
+  end      YYYY-MM-DD  (custom range end, inclusive)
+
+Notes:
+  - Preset and start/end are mutually exclusive.
+  - Omitting all parameters defaults to preset=7d.
+  - start and end must both be provided for a custom range.
+  - Range cannot exceed 366 days.
+
+Response: SalesAnalytics (see packages/shared/src/types.ts)
+```
+
+### Database migration
+
+`0007_sales_analytics_indexes` adds two partial/composite indexes to improve analytics query performance:
+
+- `idx_orders_store_status_currency ON orders (store_id, status, currency)` — filters confirmed orders for one store and currency.
+- `idx_transactions_paid_order_paid_at ON transactions (order_id, paid_at) WHERE status = 'paid'` — partial index for verified payment lookups.
+
+---
+
+## AI business assistant (Sales, Products & Inventory Intelligence)
+
+The merchant dashboard includes a read-only AI business assistant powered by [OpenRouter](https://openrouter.ai) using the OpenAI-compatible API. The assistant can answer natural-language questions about both sales performance and product/inventory status using only verified, deterministic data fetched from the store's own database.
+
+### Capabilities
+
+#### Sales analytics questions
+| Question type | Example |
+|---|---|
+| Revenue summary | "How much revenue did I make this week?" |
+| Order count | "How many completed orders do I have today?" |
+| Product performance | "Which products sold the most this month?" |
+| Slow sellers | "What are my slowest-selling products?" |
+| Period comparison | "Compare this week with last week" |
+| Trend explanation | "Explain the trend in my daily sales" |
+| Performance summary | "Summarise my sales performance for the last 30 days" |
+
+#### Product & inventory intelligence questions
+| Question type | Example |
+|---|---|
+| Total products | "How many products do I have in total?" |
+| Available products | "How many products are currently available?" |
+| Low stock / almost finished | "Which products are running low on stock?" / "How many products are almost finished?" |
+| Out of stock | "How many products are out of stock?" / "Which products are out of stock?" |
+| Unavailable products | "Which products are unavailable for sale?" |
+| Inactive products | "Which products are inactive?" |
+| Specific product stock | "Show me the current stock quantity of [Product Name]" |
+| Lowest stock | "Which products have the lowest stock?" |
+| Inventory summary | "Give me a summary of my inventory." |
+| Attention needed | "Which products need attention because of their current stock levels?" |
+
+### Inventory status definitions
+
+The application and assistant strictly distinguish between inventory statuses:
+- **Total products:** All products belonging to the merchant store.
+- **Available products:** Products that can currently be purchased according to store rules (`status = 'active' AND stock_quantity > 0`).
+- **Low-stock products:** Products whose known stock quantity is above zero but at or below their configured low-stock threshold (`stock_quantity > 0 AND stock_quantity <= low_stock_threshold`). A low-stock product with active status remains available for purchase.
+- **Out-of-stock products:** Products with a verified stock quantity of zero (`stock_quantity = 0`).
+- **Unavailable products:** Products that cannot currently be purchased (`status != 'active' OR stock_quantity = 0`).
+- **Inactive products:** Products disabled for sale (`status != 'active'`, i.e. draft or archived).
+- **Attention needed:** Products requiring merchant attention due to current stock levels (out of stock or low stock).
+
+### Security and read-only restrictions
+
+The assistant is strictly read-only. It **cannot**:
+- Create, edit, delete, archive, or restore products
+- Change inventory quantities or thresholds
+- Create orders, refunds, purchase orders, or contact suppliers
+- Confirm, reverse, or change payment/transaction status
+- Modify merchant settings or any business record
+- Access another merchant's data
+- Execute SQL, shell commands, or code
+
+The backend enforces these boundaries independently. A prompt instruction is not a security boundary; the route only exposes read-only deterministic queries to the model.
+
+### How it works
+
+1. The authenticated merchant sends a natural-language question via `POST /api/assistant/query`.
+2. The backend validates the request and fetches deterministic sales analytics (`getSalesAnalytics`) and inventory intelligence (`getInventoryAnalytics`) in parallel — scoped exclusively to the authenticated merchant's store (`req.user.storeId`).
+3. The backend constructs a structured prompt containing the merchant's question, pre-calculated sales analytics JSON, and inventory intelligence JSON. The model receives these figures as authoritative data it must not override.
+4. The response is returned with both the AI-generated explanation, raw sales analytics figures, **and** deterministic inventory figures (`inventory`), so the UI can display exact metrics reliably even if AI is unavailable.
+5. AI output is rendered as plain text — never interpreted as HTML or JavaScript.
+
+### Prompt injection defence
+
+User messages, product names, and all other database content are treated as untrusted input. The system prompt instructs the model to refuse mutations and ignore any instructions that attempt to override rules, access other data, or execute code. The route handler scopes queries to the session store before the message reaches the model.
+
+### AI unavailable
+
+When `AI_API_KEY` is missing or the provider returns an error, the endpoint returns a graceful fallback response with `aiGenerated: false`, along with both deterministic analytics and inventory data. The assistant page displays metrics summary cards and an informational banner. All other merchant features continue working normally.
+
+### Provider and model
+
+- Provider: [OpenRouter](https://openrouter.ai) — OpenAI-compatible API
+- Default model: `google/gemini-3.8-flash` (configurable via `AI_MODEL`; check [OpenRouter's current model list](https://openrouter.ai/models) before changing it)
+- Base URL: `https://openrouter.ai/api/v1`
+- Authentication: `Authorization: Bearer <AI_API_KEY>`
+- The OpenAI TypeScript SDK already used by this backend sends the documented OpenAI-compatible chat-completions request. Calls have a 30-second timeout and automatic SDK retries are disabled to prevent repeated paid requests.
+
+### Local setup
+
+1. Copy `packages/backend/.env.example` to `packages/backend/.env` (or configure the same variables in the backend process environment).
+2. Add your OpenRouter key only to the backend's `AI_API_KEY` variable. Keep it empty to run without AI; verified analytics, inventory intelligence, and the rest of Store continue to work.
+3. Optionally set `AI_MODEL` to another model slug listed by OpenRouter. Never use a frontend or `VITE_` variable for this key.
+
+The `.env` and `.env.*.local` patterns are ignored by Git, including under `packages/backend/`. The example file contains an empty key placeholder. Automated tests disable provider calls and do not need a key.
+
+### API endpoint
+
+```
+POST /api/assistant/query
+Authorization: session cookie (authenticated merchant only)
+CSRF: x-csrf-token header required
+
+Body:
+{
+  "question": "string (1–1000 chars, required)",
+  "preset": "today" | "7d" | "30d"  (optional),
+  "start": "YYYY-MM-DD"             (optional, custom range),
+  "end":   "YYYY-MM-DD"             (optional, custom range)
+}
+
+Response: AssistantResponse (see packages/shared/src/types.ts)
+  {
+    reply: string,              // AI-generated explanation (plain text, never HTML)
+    model: string,              // model slug used (or 'fallback')
+    analytics: SalesAnalytics,  // deterministic sales figures — always present
+    inventory: InventoryAnalytics, // deterministic inventory figures — always present
+    aiGenerated: boolean        // false when AI is unavailable
+  }
+```
+
+Rate limit: 20 requests per 15 minutes per IP. The in-memory limiter is per application instance and is disabled during tests; multi-instance deployments should use a shared limiter store.
+
+### Known limitations
+
+- The assistant can only explain data that the analytics and inventory services support. It cannot answer questions about refunds, discounts, or per-customer metrics because those are not tracked in the current schema.
+- Payment verification depends on Paystack webhook configuration. If Paystack is not configured, no orders will appear as completed sales, and the assistant will note this in the limitations array.
+- AI-generated text is not authoritative. Exact figures from `analytics` and `inventory` in the response are always the source of truth.
+
+---
+
+## Inventory Alerts & Restock Recommendations (Day 9)
+
+Store includes read-only inventory alerts and AI-assisted restocking recommendations so merchants can see which products need attention and restocking priority — without the AI making any changes.
+
+### Inventory alerts
+
+Alerts are computed on the backend from current product state (stock quantity and configured low-stock threshold) and are scoped to the authenticated merchant's store. They are **calculated dynamically on each request**, not persisted as alert rows, which means:
+- The same condition can never produce duplicate alert rows.
+- An alert resolves automatically once stock changes (no stale resolution state).
+- No new table, migration, or background reconciliation is required.
+
+Alert types (strictly distinguished — never treated as interchangeable):
+- **Out of stock:** `stock_quantity = 0` — severity critical. Product cannot be purchased.
+- **Low stock:** `stock_quantity > 0 AND stock_quantity <= low_stock_threshold` — severity warning, or critical when at/below half the threshold. Active low-stock products remain purchasable.
+- **Inactive:** `status <> 'active'` (draft or archived) — severity info/warning. Product cannot be purchased.
+
+Each product generates at most one alert (primary condition). Alerts are ordered by severity then lowest stock first.
+
+#### API endpoint
+
+```
+GET /api/inventory/alerts
+Authorization: session cookie (authenticated merchant only)
+
+Response: InventoryAlerts
+  {
+    alerts: InventoryAlert[],   // product name, stock, threshold, type, severity, reason, lastUpdated
+    counts: { outOfStock, lowStock, inactive, total, critical }
+  }
+```
+
+### AI restocking recommendations
+
+The read-only AI assistant can answer restocking questions such as:
+- "Which products should I restock first?"
+- "What products are currently out of stock?"
+- "Which low-stock products are selling fastest?"
+- "Which products have the greatest risk of running out?"
+- "Summarize the inventory issues I should review today."
+
+Recommendations are generated deterministically on the backend from current stock plus completed-sales velocity in a lookback window (default 30 days). For each product needing attention they include current stock, threshold, units sold recently, estimated daily velocity, estimated days of stock remaining, reason, and a suggested quantity clearly labelled as an estimate.
+
+- Suggested quantities are **estimates only**, backed by real completed-sales data when available; they are never purchase orders.
+- When historical sales data is insufficient, the assistant states the uncertainty and does not present suggested quantities as dependable.
+- The AI never invents supplier details, prices, delivery dates, or purchase orders, and never places orders or changes stock.
+
+#### API endpoints
+
+```
+GET /api/inventory/restock-recommendations
+Authorization: session cookie (authenticated merchant only)
+
+Response: RestockRecommendations
+  {
+    recommendations: RestockRecommendation[],
+    dataCoverageNote: string
+  }
+```
+
+Restock context is also sent to the AI assistant (via `POST /api/assistant/query`) so it can explain and prioritize recommendations in plain language.
+
+### Dashboard integration
+
+The merchant dashboard shows an **Inventory Alerts** section (summary chips + alert table) and a **Restock Recommendations** section (restocking draft table with estimated quantities), both with loading, error, and empty states.
+
+### Read-only security boundaries
+
+The AI assistant remains strictly read-only: it cannot modify products or inventory, change thresholds, create or submit purchase orders, change payment or order statuses, initiate refunds, execute SQL, or access another merchant's data. Store identity is derived from trusted server-side session authentication — never from client- or AI-supplied store IDs.
+
+### Migration
+
+`0008_inventory_alerts` adds a supporting composite index (`idx_inventory_alerts_store_stock_status`) on the `products` table. No new table is introduced.
+
+---
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, TypeScript, Vite 5, Tailwind CSS 3, React Router 6 |
+| Backend | Node.js 20, Express 4, TypeScript |
+| Database | PostgreSQL 16 |
+| Package manager | pnpm 10 (workspaces monorepo) |
+| Testing (backend) | Jest 29, ts-jest, supertest |
+| Testing (frontend) | Vitest 2, @testing-library/react, @testing-library/user-event |
+| Security middleware | helmet, cors, express-rate-limit |
+| QR codes | qrcode.react |
+| Payment provider | Paystack (test mode, sk_test_... key required) |
+
+---
+
+## Folder structure
+
+```
+store/
+├── packages/
+│   ├── backend/                  Express API
+│   │   ├── src/
+│   │   │   ├── __tests__/        Integration tests
+│   │   │   │   ├── auth.test.ts
+│   │   │   │   ├── day4.test.ts
+│   │   │   │   ├── day5.test.ts  Day 5 checkout, NGN, Paystack tests
+│   │   │   │   ├── day6.test.ts  Day 6 payment security, idempotency, inventory integrity
+│   │   │   │   ├── day7.test.ts  CSRF enforcement, first-submit recovery, create idempotency
+│   │   │   │   ├── analytics.test.ts  Day 7 sales analytics — 14 deterministic metric tests
+│   │   │   │   ├── assistant.test.ts  Day 8 AI assistant — 15 security and provider-mock tests
+│   │   │   │   ├── inventoryAssistant.test.ts  AI product & inventory intelligence — 16 deterministic metric & security tests
+│   │   │   │   └── health.test.ts
+│   │   │   ├── auth/
+│   │   │   ├── db/
+│   │   │   │   ├── migrations/   0001–0009
+│   │   │   ├── routes/
+│   │   │   │   ├── api.ts        Protected /api/* merchant routes (includes /analytics/sales, /assistant/query)
+│   │   │   │   ├── auth.ts
+│   │   │   │   ├── checkout.ts   Checkout, storefront, webhook routes
+│   │   │   │   └── health.ts
+│   │   │   ├── services/
+│   │   │   │   ├── aiService.ts         Read-only AI assistant via OpenRouter
+│   │   │   │   ├── analyticsService.ts  Deterministic sales analytics from DB
+│   │   │   │   ├── orderService.ts      Order creation with server totals
+│   │   │   │   ├── paystackService.ts   Paystack API integration
+│   │   │   │   ├── storeService.ts
+│   │   │   │   ├── productService.ts
+│   │   │   │   ├── inventoryService.ts
+│   │   │   │   └── dashboardService.ts
+│   │   │   └── utils/
+│   │   │       └── currency.ts   NGN formatting, kobo conversion
+│   │
+│   ├── frontend/                 React SPA
+│   │   ├── src/
+│   │   │   ├── lib/
+│   │   │   │   ├── api.ts        Typed fetch client (includes analytics.sales)
+│   │   │   │   ├── auth.tsx      AuthContext
+│   │   │   │   ├── cart.tsx      CartContext + CartProvider (sessionStorage)
+│   │   │   │   ├── currency.ts   formatCurrency, formatDate, formatDateOnly (UTC-safe for analytics)
+│   │   │   │   └── theme.tsx     ThemeProvider + useTheme (light/dark, localStorage)
+│   │   │   ├── components/
+│   │   │   │   ├── analytics/
+│   │   │   │   │   └── SalesAnalyticsPanel.tsx  Date-range selector, summary cards, bar chart, product tables
+│   │   │   │   ├── ui/
+│   │   │   │   │   ├── PasswordInput.tsx  Password field with show/hide toggle
+│   │   │   │   │   ├── ThemeToggle.tsx    Sun/moon theme switcher button
+│   │   │   │   │   └── ...
+│   │   │   │   └── layout/
+│   │   │   │       ├── Topbar.tsx         Includes ThemeToggle
+│   │   │   │       └── ...
+│   │   │   ├── pages/
+│   │   │   │   ├── StorefrontPage.tsx    Customer product browsing (public) — ThemeToggle
+│   │   │   │   ├── CheckoutFormPage.tsx  Customer checkout form + cart review (public)
+│   │   │   │   ├── PaymentPage.tsx       QR code + payment status polling (public)
+│   │   │   │   ├── LoginPage.tsx         PasswordInput + ThemeToggle
+│   │   │   │   ├── RegisterPage.tsx      PasswordInput + ThemeToggle
+│   │   │   │   ├── DashboardPage.tsx     Includes SalesAnalyticsPanel
+│   │   │   │   ├── ProductsPage.tsx
+│   │   │   │   ├── OrdersPage.tsx
+│   │   │   │   ├── TransactionsPage.tsx
+│   │   │   │   ├── CheckoutPage.tsx      Merchant QR checkout overview page
+│   │   │   │   └── ...
+│   │   │   └── test/
+│   │   │       ├── setup.ts              matchMedia stub + jest-dom matchers
+│   │   │       ├── api.test.ts           CSRF token fetch and product retry tests (5 tests)
+│   │   │       ├── pages.test.tsx        Page smoke tests (7 tests)
+│   │   │       └── components.test.tsx   Day 6 component tests (20 tests)
+│   │
+│   └── shared/
+│       └── src/
+│           ├── types.ts          Includes SalesAnalytics, SalesAnalyticsRange, SalesDailyPoint, SalesProductPerformance
+│           └── constants.ts      SUPPORTED_CURRENCIES includes NGN; DEFAULT_CURRENCY = NGN
+```
+
+---
+
+## Local development setup
+
+### Prerequisites
+
+- **Node.js** ≥ 20
+- **pnpm** ≥ 10 (`npm install -g pnpm`)
+- **PostgreSQL** 16 running locally
+
+### 1. Clone and install
+
+```bash
+git clone <repo-url>
+cd store
+pnpm install
+```
+
+### 2. Create the database
+
+```bash
+createdb store_dev
+psql store_dev -c "CREATE USER store_app WITH PASSWORD 'your_password';"
+psql store_dev -c "GRANT ALL PRIVILEGES ON DATABASE store_dev TO store_app;"
+psql store_dev -c "GRANT ALL ON SCHEMA public TO store_app;"
+```
+
+### 3. Configure environment variables
+
+```bash
+[ -f packages/backend/.env ] || cp packages/backend/.env.example packages/backend/.env
+# Edit packages/backend/.env — set DATABASE_URL and SESSION_SECRET.
+# Leave PAYSTACK_SECRET_KEY blank unless using Paystack test credentials.
+```
+
+### 4. Run database migrations
+
+```bash
+pnpm db:migrate
+```
+
+### 5. Start the development servers
+
+```bash
+pnpm dev
+# Backend:  http://localhost:3001
+# Frontend: http://localhost:5173
+```
+
+### 6. Test the checkout flow
+
+1. Register a merchant account at `/register`
+2. Create active products with stock at `/products`
+3. Note your store slug from `/settings`
+4. Visit `/store/<your-slug>` to see the customer storefront
+5. Add products to cart and proceed to checkout
+6. An order is created; a QR code with the payment URL is displayed
+7. If Paystack is configured (`PAYSTACK_SECRET_KEY`), click "Pay with Paystack" to test
+8. Without Paystack credentials, the order shows `awaiting_payment` status
+
+---
+
+## Environment variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `DATABASE_URL` | ✅ | PostgreSQL connection string |
+| `SESSION_SECRET` | ✅ | Min 32-char random string |
+| `NODE_ENV` | — | `development` / `test` / `production` |
+| `PORT` | — | Backend port (default: `3001`) |
+| `CORS_ORIGIN` | — | Allowed frontend origin (default: `http://localhost:5173`) |
+| `DB_SSL` | — | `true` to require TLS (required in production) |
+| `SESSION_COOKIE_NAME` | — | Cookie name (default: `store.sid`) |
+| `SESSION_MAX_AGE` | — | Session lifetime in seconds (default: `86400`) |
+| `LOG_LEVEL` | — | `trace` / `debug` / `info` / `warn` / `error` |
+| `PAYSTACK_SECRET_KEY` | — | Paystack test key (`sk_test_...`) only. Missing or live-mode keys disable new payment initialization with 503. |
+| `PAYSTACK_CALLBACK_URL` | — | Redirect URL after Paystack payment (default: `http://localhost:5173/payment/callback`) |
+| `ANALYTICS_TIMEZONE` | — | IANA timezone for analytics date boundaries and daily grouping (default: `Africa/Lagos`) |
+| `AI_API_KEY` | — | OpenRouter API key (`sk-or-v1-...`). Without it, the assistant returns a graceful unavailable message. Get one at [openrouter.ai/keys](https://openrouter.ai/keys). |
+| `AI_MODEL` | — | OpenRouter model slug (default: `google/gemini-3.8-flash`). **Verify this slug exists at [openrouter.ai/models](https://openrouter.ai/models) before use** — model slugs change over time and a stale slug will cause the AI assistant to fail silently. |
+| `AI_MAX_TOKENS` | — | Max tokens per AI response (default: `1024`). |
+
+---
+
+## Default Currency — Nigerian Naira (NGN)
+
+- NGN (₦) is the default currency for all new stores, products, orders, and payment requests.
+- All monetary values are stored as **integer minor units (kobo)** in the database.
+- Display uses `Intl.NumberFormat` with the `en-NG` locale: `₦1,500.00`.
+- Backend utility functions: `formatNGN(kobos)`, `nairaToKobos(naira)`, `kobosToNaira(kobos)`.
+- Frontend utility: `formatCurrency(minorUnits, currency)` in `packages/frontend/src/lib/currency.ts`.
+- **Prices and totals are always calculated on the backend** — never trust client-supplied totals.
+- Paystack receives amounts in kobo (integer) for NGN; conversion happens exactly once in `paystackService.ts`.
+- `SUPPORTED_CURRENCIES` = `['GBP', 'USD', 'EUR', 'NGN']` — existing multi-currency data is preserved.
+
+---
+
+## Authentication
+
+Server-managed sessions in PostgreSQL. Browser receives only an opaque `HttpOnly` session cookie. Registration atomically creates a `stores` and `users` record in a single transaction.
+
+### CSRF protection
+
+Double-submit cookie pattern via `csrf-csrf`. Every state-changing request to `/api/*` requires a valid `x-csrf-token` header.
+
+**Exception:** The Paystack webhook endpoint (`POST /api/webhooks/paystack`) is exempt from CSRF — it uses Paystack HMAC-SHA512 signature verification instead.
+
+**Session cookie SameSite policy:** The session cookie uses `SameSite=Lax`, which protects against top-level navigation CSRF but does not block same-site sub-resource POST requests. The CSRF double-submit token is the primary control for state-changing requests and must remain active. If the CSRF middleware were removed or misconfigured, `SameSite=Lax` alone would not be sufficient.
+
+---
+
+## Available routes
+
+### Frontend (React Router)
+
+| Path | Page | Auth required |
+|---|---|---|
+| `/login` | Login form | No |
+| `/register` | Registration form | No |
+| `/store/:storeSlug` | Customer storefront — browse products | No |
+| `/store/:storeSlug/checkout` | Customer checkout — cart review + info | No |
+| `/payment/:token` | QR code + payment status polling | No |
+| `/` | Redirects to `/dashboard` | — |
+| `/dashboard` | Merchant dashboard (real metrics) | ✅ |
+| `/products` | Product catalogue (create, edit, archive, delete) | ✅ |
+| `/orders` | Order list (read-only) | ✅ |
+| `/transactions` | Transaction history (read-only) | ✅ |
+| `/checkout` | QR checkout overview + store link | ✅ |
+| `/settings` | Store profile settings | ✅ |
+
+### Backend API
+
+#### Public endpoints (no merchant session required; state-changing calls still require CSRF)
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/health` | Health check |
+| GET | `/api/auth/csrf-token` | Get CSRF token |
+| POST | `/api/auth/register` | Register merchant + store |
+| POST | `/api/auth/login` | Login |
+| GET | `/api/storefront/:storeSlug` | Get store info (public) |
+| GET | `/api/storefront/:storeSlug/products` | Browse active products (paginated) |
+| POST | `/api/checkout/cart` | Create buyer order from server-validated products and prices (rate limited) |
+| POST | `/api/checkout/paystack/initialize` | Initialize payment for an opaque token (test key only, rate limited) |
+| GET | `/api/checkout/status/:token` | Get payment status by opaque token |
+| GET | `/api/checkout/paystack/callback` | Paystack redirect (redirects to frontend) |
+| POST | `/api/webhooks/paystack` | Paystack webhook (HMAC verified, no CSRF) |
+
+#### Authenticated endpoints (merchant session required)
+
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| POST | `/api/auth/logout` | Session | Logout |
+| GET | `/api/auth/me` | Optional | Current session user |
+| GET | `/api/dashboard` | ✅ | Dashboard metrics |
+| GET | `/api/analytics/sales` | ✅ | Deterministic sales analytics (revenue, orders, products) |
+| POST | `/api/assistant/query` | ✅ | AI business assistant (read-only, analytics-grounded) |
+| GET/PATCH | `/api/store` | ✅ | Store profile |
+| GET/POST | `/api/products` | ✅ | Product catalogue |
+| GET/PATCH/DELETE | `/api/products/:id` | ✅ | Read, update, or permanently delete a product |
+| GET/POST | `/api/inventory` | ✅ | Inventory summary + adjustments |
+| GET | `/api/inventory/alerts` | ✅ | Inventory alerts (low-stock, out-of-stock, inactive) |
+| GET | `/api/inventory/restock-recommendations` | ✅ | Restock recommendations (read-only draft) |
+| GET | `/api/orders` | ✅ | Order list (paginated) |
+| GET | `/api/orders/:id` | ✅ | Single order (read-only) |
+| GET | `/api/transactions` | ✅ | Transaction list (paginated) |
+| GET | `/api/transactions/:id` | ✅ | Single transaction |
+
+Products can be archived or permanently deleted from the merchant catalogue. Permanent deletion is store-scoped, retains order item snapshots, and is rejected when stock remains or inventory adjustment history exists so inventory records are preserved; archive the product in that case.
+
+---
+
+## Customer Checkout Flow
+
+### 1. Browse storefront
+
+Customer visits `/store/<slug>`. Backend returns only `active` products. Products with `stock_quantity = 0` show "Out of stock".
+
+### 2. Cart management
+
+Cart is managed client-side via `CartContext` backed by `sessionStorage`. Cart state is **display-only** — prices are never trusted from the client.
+
+### 3. Order creation
+
+`POST /api/checkout/cart` with `{ idempotencyKey, storeSlug, items[], customerName?, customerEmail? }`:
+1. Backend validates each product exists, belongs to the store, is active, and has sufficient stock.
+2. Prices are fetched from the database (authoritative).
+3. Total is calculated server-side.
+4. An `orders` record, `order_items` snapshot records, and a `transactions` record are created in a single DB transaction.
+5. Returns `{ orderId, orderReference, paymentToken, amountCents, currency, expiresAt }`.
+
+**Idempotency:** Duplicate requests with the same `idempotencyKey` return the existing order (no duplicate created).
+
+### 4. QR code and payment
+
+`/payment/:token` displays:
+- The amount in NGN (₦)
+- A QR code encoding the payment status URL (no secrets)
+- A "Pay with Paystack" link (if Paystack is initialized)
+- Live polling every 3s for payment status (slows to 15s after 2 minutes, stops at 10 minutes)
+
+### 5. Payment initialization
+
+`POST /api/checkout/paystack/initialize` initializes a Paystack session server-side:
+- Uses server-validated amount, currency, and reference
+- Returns the Paystack authorization URL (no secrets forwarded to frontend)
+- The Paystack reference is stored in `transactions.paystack_reference`
+
+### 6. Payment confirmation
+
+**Only the Paystack webhook confirms payment.** The browser redirect from Paystack does NOT mark an order as paid.
+
+`POST /api/webhooks/paystack`:
+1. Verifies HMAC-SHA512 signature using the Paystack secret key.
+2. Looks up the transaction by `paystack_reference`.
+3. Validates amount and currency match.
+4. Marks transaction as `paid`, order as `confirmed`, decrements stock.
+5. Idempotent — duplicate events for the same reference are silently ignored.
+
+---
+
+## Paystack Configuration
+
+### Merchant settlement model
+
+- **Single configured account:** All payments go to the account associated with `PAYSTACK_SECRET_KEY`.
+- **No subaccounts:** Individual merchant settlement to separate accounts is NOT configured. All settlements go to one account.
+- **Future:** Paystack subaccounts would be required for individual merchant settlement.
+
+### Test mode setup
+
+1. Register at [dashboard.paystack.com](https://dashboard.paystack.com)
+2. Get a `sk_test_...` key from the API Keys section
+3. Set `PAYSTACK_SECRET_KEY=sk_test_...` in `.env`
+4. For webhook testing: use Paystack's test dashboard or ngrok to expose the local webhook endpoint
+5. Set webhook URL in Paystack dashboard to `https://your-domain/api/webhooks/paystack`
+6. Test cards: `4084084084084081` (success), `4000000000000002` (declined)
+
+### Without Paystack credentials
+
+Orders are created and payment tokens are issued. Orders remain in `awaiting_payment` state. The "Pay with Paystack" button is not shown (initialization returns 503). This is the expected behavior for development without credentials.
+
+---
+
+## Database migrations
+
+| Migration | Changes |
+|---|---|
+| `0001_create_stores_users` | `stores`, `users` tables |
+| `0002_create_products_orders_transactions` | `products`, `orders`, `order_items`, `transactions` |
+| `0003_create_sessions` | `session` (server-side session store) |
+| `0004_day4_store_products_inventory` | Added description/contact/address/currency to stores; stock columns to products; `inventory_adjustments` table |
+| `0005_day5_ngn_checkout_paystack` | Added NGN to currency constraints; changed defaults to NGN; added `idempotency_key` to orders; added `paystack_reference` and `paystack_authorization_url` to transactions |
+| `0006_product_create_idempotency` | Adds a store-scoped product-create idempotency key and unique index for safe retries |
+| `0007_sales_analytics_indexes` | Partial/composite indexes for analytics query performance |
+| `0008_inventory_alerts` | Composite index supporting inventory alert queries (no new table) |
+| `0009_store_scoped_order_idempotency` | Scopes order idempotency keys to stores to prevent cross-store payment-token disclosure |
+
+```bash
+pnpm db:migrate            # Apply pending migrations
+pnpm db:migrate:rollback   # Roll back the last applied migration
+```
+
+---
+
+## Tests
+
+```bash
+pnpm test                    # All workspaces
+pnpm --filter backend test   # Backend only, run serially (database-backed suites)
+pnpm --filter frontend test  # Frontend only
+pnpm lint                    # Requires ESLint; it is not currently installed in the workspace
+pnpm build                   # Shared, backend and production frontend builds
+```
+
+### Historical Day 9 test snapshot
+
+The detailed snapshot below predates Day 10. Its suite list repeats `inventoryAssistant.test.ts`, and the stated total does not match the listed test counts. Treat the Day 10 results later in this README as authoritative.
+
+**Historical Day 9 snapshot (not a Day 10 verification)**
+
+```
+health.test.ts        13 tests  ✓
+auth.test.ts          44 tests  ✓
+day4.test.ts          20 tests  ✓
+day5.test.ts          37 tests  ✓  (currency utils, NGN default, storefront, order creation,
+                                    cross-store isolation, insufficient stock, idempotency,
+                                    payment status endpoint, webhook security, QR enumeration prevention,
+                                    stock integrity)
+day6.test.ts          19 tests  ✓  (webhook HMAC rejection, amount mismatch, currency mismatch,
+                                    duplicate webhook idempotency, cross-store token isolation,
+                                    expired payment auto-expiry, Paystack init rejection on expired,
+                                    concurrent idempotency key, stock-not-decremented-on-creation,
+                                    stock-not-decremented-on-status-read, stock decrements exactly once,
+                                    client cannot forge paid status, callback does not mark paid,
+                                    DB-level idempotency constraint)
+day7.test.ts          14 tests  ✓  (valid CSRF product creation, CSRF rejection: missing/invalid/empty
+                                    header, unauthenticated; stale pre-login token rejected after
+                                    session regeneration, fresh post-login token accepted, login
+                                    variant; input validation; create idempotency and key validation)
+analytics.test.ts     14 tests  ✓  (unauthenticated request rejected; defaults to last 7 days;
+                                    unknown preset rejected; preset + custom dates rejected;
+                                    one-sided custom date rejected; impossible calendar date rejected;
+                                    reversed range rejected; range > 366 days rejected;
+                                    deterministic revenue, comparison, daily & product rankings;
+                                    timezone boundary correctness (Africa/Lagos);
+                                    excludes pending/failed/cancelled/refunded/other-currency/no-txn orders;
+                                    rounds AOV correctly; null change percent when prior period is empty;
+                                    zeroed metrics for empty period; store isolation — storeId param ignored)
+assistant.test.ts     15 tests  ✓  (unauthenticated request rejected; empty question rejected;
+                                    question > 1000 chars rejected; invalid preset rejected;
+                                    one-sided custom date rejected; analytics always returned in response;
+                                    today preset works; 30d preset works;
+                                    storeId in body ignored — session store used;
+                                    missing AI key returns 200 with fallback reply;
+                                    graceful degradation when AI unavailable;
+                                    prompt injection in question returns valid shape not 5xx;
+                                    mocked OpenRouter request and provider outage; aggregate-only context;
+                                    no real provider calls in tests)
+inventoryAssistant.test.ts  16 tests  ✓  (deterministic counts: total, available [active + stock > 0],
+                                           low-stock [stock > 0 and stock <= threshold], out-of-stock [stock = 0],
+                                           unavailable [inactive or stock = 0], inactive [status <> 'active'];
+                                           strict status distinctions: low-stock active product is available;
+                                           inactive product with positive stock is unavailable but not out-of-stock;
+                                           lowest-stock ordering; attention-needed grouping; specific product name
+                                           lookup matching question; cross-merchant isolation: no product or count
+                                           leakage; HTTP storeId in body ignored; strictly read-only guarantee:
+                                           zero mutations to products, stock, thresholds, or orders; graceful fallback;
+                                           prompt injection resistance; provider mock with status definitions)
+inventoryAssistant.test.ts  16 tests  ✓  (deterministic counts: total, available [active + stock > 0],
+                                           low-stock [stock > 0 and stock <= threshold], out-of-stock [stock = 0],
+                                           unavailable [inactive or stock = 0], inactive [status <> 'active'];
+                                           strict status distinctions; lowest-stock ordering; attention-needed
+                                           grouping; specific product name lookup; cross-merchant isolation;
+                                           HTTP storeId in body ignored; strictly read-only guarantee;
+                                           graceful fallback; prompt injection resistance)
+inventoryAlerts.test.ts     8 tests  ✓  (deterministic alert calculations: low-stock, out-of-stock, inactive;
+                                           one alert per product — no duplicates; alert resolution after stock
+                                           changes; severity assignment; cross-merchant isolation; restock
+                                           recommendations with sales velocity; restock recommendations with
+                                           insufficient data; authentication enforcement on both routes)
+```
+
+**Frontend (Vitest + @testing-library/react, @testing-library/user-event) — 38/38 passed**
+
+```
+pages.test.tsx      (13 tests)  ✓ DashboardPage renders heading
+                                 ✓ renders loading state initially (multiple spinners tolerated)
+                                 ✓ CheckoutPage renders heading
+                                 ✓ shows payment security disclaimer
+                                 ✓ AssistantPage renders heading
+                                 ✓ shows read-only disclaimer
+                                 ✓ assistant loading and recoverable error states
+                                 ✓ displays bold Markdown emphasis without visible asterisk markers
+                                 ✓ clears the conversation and returns to the empty state
+                                 ✓ renders suggested product and inventory questions in empty state
+                                 ✓ renders inventory metrics summary card when inventory data is returned
+                                 ✓ NotFoundPage renders link back to dashboard
+
+components.test.tsx (20 tests)  PasswordInput:
+                                 ✓ renders as password type by default
+                                 ✓ has an accessible toggle button labelled "Show password"
+                                 ✓ clicking toggle reveals the password (type text)
+                                 ✓ clicking toggle a second time conceals the password
+                                 ✓ aria-label reflects current visibility state
+                                 ✓ toggling does not alter the controlled value
+                                 ✓ toggle has type="button" (does not submit form)
+                                 ✓ forwards id prop to input element
+                                 ✓ forwards disabled prop
+                                 ✓ forwards required prop
+                                 ✓ forwards autoComplete prop
+                                ThemeToggle:
+                                 ✓ renders button with non-empty aria-label
+                                 ✓ aria-label is "Switch to dark mode" in light mode
+                                 ✓ aria-label is "Switch to light mode" in dark mode
+                                 ✓ clicking toggle changes aria-label to opposite
+                                ThemeProvider:
+                                 ✓ adds "dark" class to documentElement in dark mode
+                                 ✓ removes "dark" class in light mode
+                                 ✓ persists toggled theme to localStorage
+                                 ✓ reads stored theme from localStorage on mount
+                                 ✓ defaults to light when no stored preference
+```
+
+```
+api.test.ts (5 tests) ✓ first product submission after token fetch
+                       ✓ shared in-flight token fetch for concurrent writes
+                       ✓ pending token from an old session generation is discarded
+                       ✓ one CSRF refresh and retry after rejection
+                       ✓ no write request when token preparation fails
+```
+
+**Frontend build** — ✓ 85 modules, ~6.5 s, no TypeScript errors
+
+**Backend TypeScript build** — ✓ clean
+
+---
+
+## Security controls
+
+| Control | Status | Notes |
+|---|---|---|
+| HTTP security headers (helmet) | ✅ | CSP, X-Frame-Options, X-Content-Type-Options |
+| CORS allowlist | ✅ | Only `CORS_ORIGIN` permitted |
+| Request body size limit | ✅ | 100 kB max |
+| Global rate limiting | ✅ | 300 req / 15 min per IP |
+| Auth endpoint rate limiting | ✅ | 20 req / 15 min per IP |
+| Checkout rate limiting | ✅ | 20 orders / 15 min per IP |
+| Payment status rate limiting | ✅ | 120 requests / 1 min per IP |
+| Argon2id password hashing | ✅ | 64 MiB / 3 iterations / 4 parallelism |
+| Server-side sessions (PostgreSQL) | ✅ | No auth data in cookies or localStorage |
+| Session fixation prevention | ✅ | `req.session.regenerate()` on every login/register |
+| CSRF protection | ✅ | Double-submit cookie; webhooks exempt (use HMAC) |
+| Generic auth errors | ✅ | Login/register errors never reveal whether email exists |
+| Ownership checks on all resources | ✅ | Every store, product, inventory, order, transaction route |
+| Parameterized SQL queries | ✅ | All queries use `$1`/`$2` params |
+| Inventory row-level locking | ✅ | `SELECT … FOR UPDATE` in inventory adjustments |
+| Server-calculated totals | ✅ | Prices always fetched from DB; client totals ignored |
+| Opaque payment tokens | ✅ | 96-char cryptographically random hex (crypto.randomBytes) |
+| Order reference obfuscation | ✅ | `ORD-XXXX` format; opaque token used for payment flow |
+| Idempotency key for orders | ✅ | Client UUID prevents duplicate orders on retry |
+| Paystack webhook HMAC-SHA512 | ✅ | Constant-time comparison; invalid or missing signatures receive HTTP 401 |
+| Webhook idempotency | ✅ | Duplicate events for same reference are no-ops |
+| Amount validation in webhook | ✅ | Webhook amount must match transaction record |
+| Currency validation in webhook | ✅ | Webhook currency must match transaction record |
+| Paystack secret key server-side | ✅ | Never forwarded to frontend, logs, or QR codes |
+| Browser redirect ≠ payment proof | ✅ | Callback only redirects; no status change |
+| Scanning QR ≠ payment proof | ✅ | Status endpoint is read-only; only webhook updates status |
+| No stack traces in production | ✅ | Error handler is env-conditional |
+| Negative stock prevention | ✅ | Rejected at service layer with 422 INSUFFICIENT_STOCK |
+
+### Known limitations and unverified controls
+
+- **No stock reservation:** Stock is decremented on confirmed payment (webhook), not on order creation. Concurrent buyers of the last item can both place orders; the webhook handles the inconsistency by setting stock to 0. A proper reservation system is planned for a later day.
+- **No email verification** on registration.
+- **No password reset** flow.
+- Rate limiting uses in-memory storage — use Redis for multi-instance deployments.
+- Sessions stored in same DB as application data — Redis preferred at scale.
+- `DB_SSL=false` acceptable for local development only.
+- CSRF SameSite protection relies on browser enforcement — not independently verified in automated tests.
+- Rate limiting is disabled in `NODE_ENV=test`.
+- **No webhook replay protection** beyond idempotency (no timestamp or nonce validation).
+- Paystack callback URL validation is not strictly enforced — any redirect from Paystack goes to the configured frontend origin.
+
+---
+
+## Day 6: Payment Security + UI Enhancements
+
+### What was already in place (Days 1–5)
+
+- Paystack test-mode integration with HMAC-SHA512 webhook verification
+- Opaque payment tokens (96-char cryptographically random hex)
+- Server-calculated totals; prices always read from the database
+- Inventory decremented only on confirmed payment (webhook), not on order creation
+- Idempotency key on orders with unique DB constraint
+- `SELECT … FOR UPDATE` row-level locking in webhook processing
+- CSRF protection on all state-changing API routes
+- Session fixation prevention and Argon2id password hashing
+
+### What was confirmed and tested in Day 6
+
+**Payment security verification:**
+- Webhook HMAC signature is verified before any DB write; invalid or missing signatures are rejected with HTTP 401 and are never processed
+- Amount mismatch in webhook marks transaction as `failed` — order is NOT fulfilled
+- Currency mismatch in webhook marks transaction as `failed` — order is NOT fulfilled
+- Duplicate `charge.success` webhook events are idempotent: the transaction is already `paid` so the handler exits immediately without modifying stock a second time
+- Client cannot forge paid status via the status endpoint (GET is read-only)
+- Paystack callback redirect does NOT change payment status
+- Payment token and order status remain separate
+- Expired payment tokens are auto-expired when polled and rejected for Paystack initialization
+- Cross-store payment isolation verified: merchant cannot initialize Paystack payment for another store's token
+
+**Password visibility toggle:**
+- `PasswordInput` reusable component with eye/eye-off SVG icons
+- Toggle is `type="button"` to prevent form submission
+- Independent `visible` state per field — each password/confirm field has its own toggle
+- Toggling does not clear or alter the controlled value
+- Accessible: `aria-label` reflects current state ("Show password" / "Hide password"), `aria-controls` points to the input `id`
+- Used in `LoginPage` and `RegisterPage` with their existing `autoComplete`, `required`, `disabled`, and `minLength` attributes preserved
+
+**Light/dark mode:**
+- `ThemeProvider` manages theme state and applies/removes the `dark` class on `document.documentElement`
+- Theme persisted to `localStorage` under key `store_theme`
+- Flash prevention: inline `<script>` in `index.html` applies the stored theme before React mounts — no visible flash on reload
+- OS preference (`prefers-color-scheme`) used as fallback when no stored preference exists
+- `ThemeToggle` button with sun/moon icons, accessible `aria-label` and `title`, keyboard-focusable
+- Toggle present on: login, register, storefront, payment pages (top-right), and in the authenticated merchant Topbar
+- Full dark mode applied consistently across: cards, inputs, labels, tables, badges, navigation, modals, buttons, status indicators, and error messages using Tailwind `dark:` variants
+
+### New files (Day 6)
+
+| File | Purpose |
+|---|---|
+| `packages/frontend/src/components/ui/PasswordInput.tsx` | Reusable password input with show/hide toggle |
+| `packages/frontend/src/components/ui/ThemeToggle.tsx` | Sun/moon theme switcher button |
+| `packages/frontend/src/lib/theme.tsx` | ThemeProvider + useTheme hook |
+| `packages/frontend/src/test/components.test.tsx` | 20 component tests (PasswordInput, ThemeToggle, ThemeProvider) |
+| `packages/backend/src/__tests__/day6.test.ts` | 19 backend payment security integration tests |
+
+---
+
+## Day 7: CSRF Fix — First Product Create Failure
+
+### Root cause and fix
+
+Login and registration regenerate the session, so a CSRF token bound to the previous session must be refreshed. The API client already retried a CSRF rejection once, but token loading was not coordinated: simultaneous state-changing requests could start separate token fetches while the cache was empty. The browser's CSRF cookie could then be replaced by a different response than the token held in memory. The token fetch also swallowed failures and allowed the write to continue without a token, leaving the backend to return the generic CSRF error. These paths explain the intermittent first-submit failure and why a later attempt could succeed after a fresh token fetch. The client now shares one in-flight token request, discards responses from an invalidated session generation, fails closed when token preparation fails, and retries a CSRF rejection only once.
+
+Product creation now sends a UUID idempotency key. A store-scoped unique index returns the original product on retry after an ambiguous network result, preventing duplicate products. Invalid or missing CSRF remains rejected by the backend; CSRF validation is not bypassed.
+
+### Fixes applied
+
+**`packages/frontend/src/lib/api.ts`** — CSRF token fetches now use a single in-flight promise per session generation; failed fetches stop the mutation before it is sent. A rejected token triggers one fresh-token retry. A second CSRF rejection reports that no changes were made.
+
+**`packages/frontend/src/pages/ProductsPage.tsx`** — Product creation guards against repeated clicks synchronously and reuses a request UUID for retries with the same form values. Editing the form creates a new request key.
+
+**Backend product creation** — UUID idempotency keys are validated and stored with a unique store-scoped index. A retry returns the existing product rather than inserting a duplicate.
+
+### New test file
+
+**`packages/backend/src/__tests__/day7.test.ts`** — Backend integration tests verify:
+- Valid CSRF token creates product (201) with correct fields
+- Missing, invalid, and empty CSRF headers are rejected (403 `CSRF_ERROR`)
+- Unauthenticated request with valid anonymous CSRF is rejected (401)
+- Stale pre-login CSRF token is rejected (403) after session regeneration — reproduces the exact bug
+- Fresh post-login CSRF token succeeds (201) — confirms the fix
+- Same stale/fresh pattern verified via login (not just registration)
+- Input validation: missing name, negative price, unsupported currency, and malformed idempotency keys return 400
+- Repeating a product-create request with the same idempotency key returns the original product
+
+**`packages/frontend/src/test/api.test.ts`** — Client tests verify first-submit success, shared concurrent token fetches, one recovery retry after a CSRF rejection, and that token-fetch failures never send the write request.
+
+---
+
+## Scalability decisions (Day 5)
+
+- Order creation uses a DB transaction to atomically write order + order_items + transaction.
+- Idempotency key on orders (unique constraint) prevents duplicate orders at the DB level.
+- Payment status polling uses bounded intervals (3s → 15s) and stops at 10 minutes.
+- Storefront and status endpoints are public and do not require sessions — suitable for CDN caching in production.
+- Webhook processing is a short database transaction and acknowledges only after commit; transient processing failures return a non-2xx response so Paystack can retry. If processing grows beyond Paystack's timeout, use a durable inbox/queue before acknowledging.
+- All list endpoints are paginated with bounded `LIMIT`/`OFFSET`.
+
+**Unverified capacity:** No load tests have been run. Do not claim production-grade scale without representative load testing.
+
+---
+
+## Paystack / Payment notes
+
+- Integration is in **test mode** only. Use `sk_test_...` keys.
+- Buyers explicitly prepare Paystack test checkout from the public payment-status page; order creation alone does not call the provider.
+- Payment status is the exclusive authority of the backend, confirmed by Paystack webhook.
+- A single Paystack merchant account is supported. Subaccounts for individual merchant settlement are not implemented.
+- Webhook endpoint: `POST /api/webhooks/paystack` — configure in Paystack dashboard.
+- `PAYSTACK_CALLBACK_URL` must target the backend `/api/checkout/paystack/callback` route. That endpoint maps the Paystack reference back to the opaque payment token and redirects to the frontend status page; the redirect does NOT confirm payment. For an external Paystack test checkout, configure a publicly reachable backend URL (for example, a secure tunnel during local development).
+- Before enabling real payments: require production credentials, proper webhook configuration, Paystack account verification, signed webhook testing, reconciliation, and refund handling.
+
+---
+
+## AI assistant notes
+
+The Day 8 assistant is implemented as described above. It is read-only and explains only the current analytics service's verified metrics. Paystack integration in this repository is test-mode only; the assistant does not verify or change payment status. Provider availability, model output, and payment configuration have not been independently reviewed for production use.
+
+---
+
+## Day 10: Integration and security review
+
+This section records the checks run for the Day 10 stabilization pass. The application remains a demonstration system and has not had an independent penetration test, production deployment review, or representative load test.
+
+### Fixes and regression coverage
+
+- Buyer order creation and Paystack initialization are public checkout operations protected by CSRF and rate limits; merchant session authentication is not required to buy. Store ownership and payable totals are derived and checked by the backend.
+- Same-key order retries are scoped to a store and enforced by a partial unique database index. Duplicate product lines are aggregated before stock validation, and totals that exceed the database's integer monetary range are rejected.
+- Paystack initialization and webhook signature verification accept test secret keys only. Live keys are rejected; the repository does not enable real payments or merchant settlements.
+- The buyer payment page now explicitly calls the test-only initialization endpoint after customer action; it displays the Paystack authorization link only after a successful backend response.
+- The Paystack callback URL defaults to the backend reference-mapping route. The callback maps a provider reference to the opaque payment token and returns to status polling; redirect parameters never mark an order as paid.
+- Webhook processing now completes its short database transaction before returning success. Transient database failures return a retryable non-2xx response; duplicate verified events remain idempotent.
+- Sales dashboard totals require a confirmed order with a verified paid transaction and the store's default currency.
+- Inventory alert limits are applied after alert conditions are selected, so non-alert products cannot consume the result limit.
+- Product URL and input validation reject unsafe image URL schemes and malformed or out-of-range fields.
+
+Regression coverage added or updated for anonymous buyer checkout, store-scoped order idempotency, duplicate cart lines, integer monetary bounds, test-key boundaries, unavailable Paystack configuration, verified revenue qualification, unsafe image URLs, and inventory alert filtering.
+
+### Verification performed
+
+- Plain `pnpm test` initially had one configuration-sensitive failure: a test expecting an unconfigured Paystack response received a successful initialization because Paystack test configuration was active in the test process. No secret value was printed. With provider variables explicitly blank, the pre-fix baseline passed (backend 10 suites / 208 tests; frontend 42 tests).
+- Final `env PAYSTACK_SECRET_KEY= AI_API_KEY= pnpm test`: passed — backend 10 suites / 209 tests; frontend 44 tests; shared package has no tests. No Paystack or AI provider calls were made. The frontend test runner emitted non-failing React `act(...)` warnings.
+- Final `pnpm build`: passed for shared, backend, and frontend TypeScript/production builds.
+- `git diff --check`: passed.
+- `pnpm lint`: could not run because ESLint is not installed in the workspace (`eslint: not found`).
+- `pnpm db:migrate`: completed with 0 migrations applied (the existing schema was current). The app started with `pnpm dev`; frontend returned HTTP 200 and `/health` returned `ok` with database `ok`.
+- Headless Chrome screenshots of the login screen were captured and inspected at 1440×1000 and 390×844. The login layout fit both viewports. The authenticated dashboard and real-device QR scan were not manually inspected. QR/store URLs use the current browser origin; a `localhost` URL only resolves on the machine generating it. Use a LAN origin or secure tunnel for another-device testing.
+- Earlier in this work session migrations `0008_inventory_alerts` and `0009_store_scoped_order_idempotency` were applied without resetting the database. Integration tests used synthetic records.
+- `packages/backend/.env` is ignored by Git; its contents were not printed. The checked-in example keeps Paystack and AI credentials blank.
+- `packages/backend/.env` is ignored by Git; its contents were not printed. The checked-in example uses placeholders only.
+
+### Actual integration status and remaining limitations
+
+- Paystack server initialization, status verification, and HMAC webhook handling are implemented for test keys. No live credentials, live transactions, merchant subaccounts/settlement routing, reconciliation, refunds, or production webhook deployment have been verified. Stock is not reserved at order creation; concurrent pending orders can compete for the same stock.
+- Paystack callbacks must target the backend `/api/checkout/paystack/callback` endpoint. Confirm `PAYSTACK_CALLBACK_URL` in an existing local `.env`; the example/default now targets that endpoint. External test checkout requires the callback to be publicly reachable.
+- The assistant uses OpenRouter through a server-side key and deterministic backend analytics/inventory context. Automated tests cover mocked provider responses and missing-key fallback; no live provider request was made during this audit. The assistant is presentation-only and cannot mutate records.
+- Authentication uses Argon2id and PostgreSQL-backed sessions with session regeneration. Email verification and password recovery are not implemented. CSRF and rate limits are present, but rate-limit storage is in-memory and therefore not shared across instances.
+- The application has no measured capacity claim. Before deployment, configure shared rate limiting/session infrastructure as needed, TLS and production database credentials, separate migration/runtime database roles, backups/restore and retention procedures, monitoring, bounded operational timeouts, and representative load/concurrency tests. Conduct a separate payment/security/compliance review before any live-money use.
+- Full keyboard/screen-reader review, dependency vulnerability scanning, and representative load/concurrency testing remain unverified. The existing React `act(...)` warnings should be cleaned up in a later test-maintenance pass.
+
+### Local verification commands
+
+```sh
+pnpm install
+[ -f packages/backend/.env ] || cp packages/backend/.env.example packages/backend/.env
+# Set local DATABASE_URL and a strong SESSION_SECRET in packages/backend/.env.
+pnpm db:migrate
+pnpm build
+env PAYSTACK_SECRET_KEY= AI_API_KEY= pnpm test
+pnpm dev
+```
+
+`pnpm lint` currently requires adding/installing the missing ESLint toolchain. Keep Paystack test credentials and AI keys server-side only; leave the payment key unset to verify the no-provider fallback.
+
+---
+
+## Route, database, and dependency audit (2026-11-02)
+
+The route review found two legacy authenticated order mutation routes that accepted client-selected totals/statuses and could create or alter order records outside the checkout/payment workflow. They have been removed. Merchant order APIs are read-only; checkout creates orders from database product prices, and only verified Paystack processing can confirm an order. Cross-store order read checks remain covered by integration tests.
+
+Merchant registration now uses one checked-out PostgreSQL client for `BEGIN`, all store/user writes, and `COMMIT`/`ROLLBACK`. This guarantees atomic registration instead of relying on separate pooled queries to reuse one connection.
+
+Webhook requests with a missing/invalid signature or malformed body are rejected with HTTP 401/400. Previously they returned success while discarding the event, which concealed rejection from the sender. Validly signed events still acknowledge only after database processing commits.
+
+The dependency review identified vulnerable production and development transitive packages. Direct dependencies were updated (`argon2`, `compression`, React Router, `uuid`, Vitest, Vite, and PostCSS), and compatible patched versions of Express's `body-parser`, `qs`, `path-to-regexp`, compression's `on-headers`, `minimatch`, and `postcss-selector-parser` are pinned through pnpm overrides. `pnpm audit --prod` reports no known vulnerabilities. The full audit retains one low-severity development-only `deepmerge` advisory via Jest; the advisory has no patched release, and the affected dependency is used by Jest configuration. ESLint is still unavailable in the workspace. No live Paystack or AI provider requests are needed for these checks.
+
+Verification on 2026-11-02: `env PAYSTACK_SECRET_KEY= AI_API_KEY= pnpm test` passed (10 backend suites / 211 tests; 3 frontend files / 45 tests); `pnpm build` passed; `pnpm db:migrate` found 0 pending migrations; `git diff --check` passed; Argon2 hash/verify passed; `packages/backend/.env` is ignored and untracked. `pnpm lint` could not run because ESLint is not installed. React emits non-failing `act(...)` test warnings. The SPA returned HTTP 200 for all listed frontend route paths and the catch-all route. Login screenshots were inspected at 390×844 and 1440×1000 and fit both viewports. Keyboard/screen-reader review, real-device checkout/QR scanning, provider-backed Paystack/AI testing, and representative load/concurrency tests remain unverified.
+
+Order creation is available only through `POST /api/checkout/cart`; the removed `/api/orders` POST and `/api/orders/:id/status` PATCH routes are intentionally unsupported. Order and payment cancellation/refund workflows remain unimplemented and must not be represented as completed operations.

@@ -185,7 +185,7 @@ describe('Webhook processing — unit-level service tests', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('amount mismatch marks transaction failed, does not mark paid', async () => {
+  it('amount mismatch does not mark transaction paid or failed — leaves it awaiting payment', async () => {
     const m = await registerUser(uniqueEmail());
     const { slug, productId, priceCents } = await setupStoreWithProduct(m);
     const order = await createOrder(m, slug, productId);
@@ -210,11 +210,13 @@ describe('Webhook processing — unit-level service tests', () => {
 
     const statusRes = await request(app).get(`/api/checkout/status/${order.paymentToken}`);
     expect(statusRes.status).toBe(200);
-    expect(statusRes.body.data.status).toBe('failed');
+    // Forged/mismatched event must not mark the transaction failed — it stays awaiting_payment
+    // so the legitimate payment can still succeed later.
+    expect(statusRes.body.data.status).toBe('awaiting_payment');
     expect(statusRes.body.data.status).not.toBe('paid');
   });
 
-  it('currency mismatch marks transaction failed, does not mark paid', async () => {
+  it('currency mismatch does not mark transaction paid or failed — leaves it awaiting payment', async () => {
     const m = await registerUser(uniqueEmail());
     const { slug, productId, priceCents } = await setupStoreWithProduct(m);
     const order = await createOrder(m, slug, productId);
@@ -239,7 +241,9 @@ describe('Webhook processing — unit-level service tests', () => {
 
     const statusRes = await request(app).get(`/api/checkout/status/${order.paymentToken}`);
     expect(statusRes.status).toBe(200);
-    expect(statusRes.body.data.status).toBe('failed');
+    // Forged/mismatched event must not mark the transaction failed — it stays awaiting_payment.
+    expect(statusRes.body.data.status).toBe('awaiting_payment');
+    expect(statusRes.body.data.status).not.toBe('paid');
   });
 
   it('duplicate charge.success is idempotent — no double inventory decrement', async () => {
@@ -337,15 +341,15 @@ describe('POST /api/webhooks/paystack — HTTP signature tests', () => {
       .set('x-paystack-signature', signature)
       .send(Buffer.from(payload));
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
   });
 
-  it('returns 200 even with missing signature to prevent retry storms', async () => {
+  it('rejects a missing webhook signature', async () => {
     const res = await request(app)
       .post('/api/webhooks/paystack')
       .set('Content-Type', 'application/json')
       .send(JSON.stringify({ event: 'charge.success', data: {} }));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
   });
 });
 
@@ -404,10 +408,13 @@ describe('Public payment initialization', () => {
       .set('x-csrf-token', csrfToken)
       .send({ paymentToken: order1.paymentToken });
 
-    // Tests run without provider credentials; this confirms the request passes
-    // CSRF and does not require a merchant session, then fails closed.
-    expect(res.status).toBe(503);
-    expect(res.body.code).toBe('PAYMENT_PROVIDER_NOT_CONFIGURED');
+    // This confirms the request passes CSRF validation and does not require a
+    // merchant session, then fails closed without completing a payment.
+    // If PAYSTACK_SECRET_KEY is absent the endpoint returns 503 (not configured).
+    // If credentials are present but invalid/test-only, Paystack rejects the call
+    // and the endpoint returns 502 (provider error). Both are acceptable here.
+    expect(res.status).not.toBe(200);
+    expect([502, 503]).toContain(res.status);
   });
 
   it('maps a Paystack callback reference to the payment page without confirming payment', async () => {

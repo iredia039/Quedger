@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { query } from '../db/pool.js';
+import crypto from 'node:crypto';
+import { getClient, query } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { loadUser, optionalLoadUser } from '../auth/middleware.js';
 import { config } from '../config.js';
@@ -131,28 +132,34 @@ authRouter.post(
       // --- Hash password ---
       const passwordHash = await hashPassword(password as string);
 
-      // --- Create store + user in a transaction ---
-      await query('BEGIN');
+      // --- Create store + user in one connection-scoped transaction ---
+      const client = await getClient();
+      let store: { id: string; name: string; slug: string };
+      let user: { id: string; email: string; role: string; store_id: string; created_at: Date };
       try {
-        // Create store with unique slug (add random suffix if needed)
+        await client.query('BEGIN');
+        // Create store with unique slug. Try the base slug first; if taken, append
+        // a short random hex suffix to avoid linear scanning of taken slugs.
         let finalSlug = slug;
-        let suffix = 0;
-        // eslint-disable-next-line no-constant-condition
-        while (true) {
-          const slugCheck = await query('SELECT id FROM stores WHERE slug = $1', [finalSlug]);
-          if (slugCheck.rows.length === 0) break;
-          suffix++;
-          finalSlug = `${slug}-${suffix}`.substring(0, STORE_SLUG_MAX);
+        const slugCheck0 = await client.query('SELECT id FROM stores WHERE slug = $1', [finalSlug]);
+        if (slugCheck0.rows.length > 0) {
+          // Base slug taken — generate a random 6-character hex suffix
+          finalSlug = `${slug}-${crypto.randomBytes(3).toString('hex')}`.substring(0, STORE_SLUG_MAX);
+          // One extra check with the random suffix (collision probability negligible)
+          const slugCheck1 = await client.query('SELECT id FROM stores WHERE slug = $1', [finalSlug]);
+          if (slugCheck1.rows.length > 0) {
+            finalSlug = `${slug}-${crypto.randomBytes(4).toString('hex')}`.substring(0, STORE_SLUG_MAX);
+          }
         }
 
-        const storeResult = await query<{ id: string; name: string; slug: string }>(
+        const storeResult = await client.query<{ id: string; name: string; slug: string }>(
           'INSERT INTO stores (name, slug) VALUES ($1, $2) RETURNING id, name, slug',
           [storeNameTrimmed, finalSlug],
         );
 
-        const store = storeResult.rows[0]!;
+        store = storeResult.rows[0]!;
 
-        const userResult = await query<{
+        const userResult = await client.query<{
           id: string;
           email: string;
           role: string;
@@ -165,32 +172,34 @@ authRouter.post(
           [normalizedEmail, passwordHash, store.id],
         );
 
-        const user = userResult.rows[0]!;
+        user = userResult.rows[0]!;
 
-        await query('COMMIT');
-
-        // --- Regenerate session to prevent session fixation ---
-        await regenerateSession(req, user.id);
-
-        const authUser: AuthUser = {
-          id: user.id,
-          email: user.email,
-          role: user.role as AuthUser['role'],
-          storeId: user.store_id,
-          storeName: store.name,
-          storeSlug: store.slug,
-          createdAt: user.created_at.toISOString(),
-        };
-
-        const body: ApiSuccess<AuthSession> = {
-          ok: true,
-          data: { user: authUser },
-        };
-        return res.status(201).json(body);
+        await client.query('COMMIT');
       } catch (err) {
-        await query('ROLLBACK');
+        await client.query('ROLLBACK').catch(() => undefined);
         throw err;
+      } finally {
+        client.release();
       }
+
+      // --- Regenerate session to prevent session fixation ---
+      await regenerateSession(req, user.id);
+
+      const authUser: AuthUser = {
+        id: user.id,
+        email: user.email,
+        role: user.role as AuthUser['role'],
+        storeId: user.store_id,
+        storeName: store.name,
+        storeSlug: store.slug,
+        createdAt: user.created_at.toISOString(),
+      };
+
+      const body: ApiSuccess<AuthSession> = {
+        ok: true,
+        data: { user: authUser },
+      };
+      return res.status(201).json(body);
     } catch (err) {
       console.error('[auth] register error:', err instanceof Error ? err.message : String(err));
       const body: ApiError = {

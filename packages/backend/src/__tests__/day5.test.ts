@@ -624,13 +624,12 @@ describe('GET /api/checkout/status/:token', () => {
 // Paystack webhook — security tests
 // ---------------------------------------------------------------------------
 describe('POST /api/webhooks/paystack', () => {
-  it('returns 200 for request with missing signature (safe rejection)', async () => {
+  it('rejects request with a missing signature', async () => {
     const res = await request(app)
       .post('/api/webhooks/paystack')
       .set('Content-Type', 'application/json')
       .send(JSON.stringify({ event: 'charge.success', data: {} }));
-    // Always returns 200 to prevent Paystack retry storms; but does not process
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
   });
 
   it('rejects webhook with invalid HMAC signature', async () => {
@@ -640,13 +639,13 @@ describe('POST /api/webhooks/paystack', () => {
     });
     const fakeSignature = crypto.createHmac('sha512', 'wrong_key').update(payload).digest('hex');
 
-    // Verify the signature is rejected (returns 200 to Paystack but processes nothing)
+    // Invalid signatures are explicitly rejected and never processed.
     const res = await request(app)
       .post('/api/webhooks/paystack')
       .set('Content-Type', 'application/json')
       .set('x-paystack-signature', fakeSignature)
       .send(Buffer.from(payload));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
     // The actual order should NOT be marked as paid
   });
 

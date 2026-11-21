@@ -90,6 +90,15 @@ async function registerUser(
   };
 }
 
+async function createTestOrder(storeId: string, reference: string, totalCents: number): Promise<string> {
+  const result = await query<{ id: string }>(
+    `INSERT INTO orders (store_id, reference, status, total_cents, currency)
+     VALUES ($1, $2, 'pending', $3, 'GBP') RETURNING id`,
+    [storeId, reference, totalCents],
+  );
+  return result.rows[0]!.id;
+}
+
 // Helper: login and return cookies + CSRF token
 async function loginUser(
   email: string,
@@ -496,43 +505,39 @@ describe('Store ownership and data isolation', () => {
 
   it('prevents a merchant from accessing another merchant\'s orders', async () => {
     const merchantA = await registerUser(uniqueEmail());
-    const createRes = await authedRequest('post', '/api/orders', merchantA.cookies, merchantA.csrfToken, {
-      reference: `ORD-ISO-${Date.now()}-A`,
-      total_cents: 5000,
-      currency: 'GBP',
-    });
-    const orderId = createRes.body.data.id;
+    const orderId = await createTestOrder(merchantA.user.storeId, `ORD-ISO-${Date.now()}-A`, 5000);
 
     const merchantB = await registerUser(uniqueEmail());
     const getRes = await authedRequest('get', `/api/orders/${orderId}`, merchantB.cookies, merchantB.csrfToken);
     expect(getRes.status).toBe(403);
   });
 
-  it('prevents a merchant from updating another merchant\'s order status', async () => {
+  it('does not expose a merchant endpoint for changing payment-controlled order status', async () => {
     const merchantA = await registerUser(uniqueEmail());
-    const createRes = await authedRequest('post', '/api/orders', merchantA.cookies, merchantA.csrfToken, {
-      reference: `ORD-ISO-${Date.now()}-B`,
-      total_cents: 3000,
-      currency: 'GBP',
-    });
-    const orderId = createRes.body.data.id;
-
-    const merchantB = await registerUser(uniqueEmail());
-    const updateRes = await authedRequest('patch', `/api/orders/${orderId}/status`, merchantB.cookies, merchantB.csrfToken, {
+    const orderId = await createTestOrder(merchantA.user.storeId, `ORD-ISO-${Date.now()}-B`, 3000);
+    const updateRes = await authedRequest('patch', `/api/orders/${orderId}/status`, merchantA.cookies, merchantA.csrfToken, {
       status: 'confirmed',
     });
-    expect(updateRes.status).toBe(403);
+    expect(updateRes.status).toBe(404);
+    const unchanged = await query<{ status: string }>('SELECT status FROM orders WHERE id = $1', [orderId]);
+    expect(unchanged.rows[0]!.status).toBe('pending');
+  });
+
+  it('does not expose an order create endpoint that accepts client supplied totals', async () => {
+    const merchant = await registerUser(uniqueEmail());
+    const createRes = await authedRequest('post', '/api/orders', merchant.cookies, merchant.csrfToken, {
+      reference: `ORD-FAKE-${Date.now()}`,
+      total_cents: 1,
+      currency: 'GBP',
+      status: 'confirmed',
+    });
+    expect(createRes.status).toBe(404);
   });
 
   it('prevents a merchant from accessing another merchant\'s transactions', async () => {
     const merchantA = await registerUser(uniqueEmail());
-    const orderRes = await authedRequest('post', '/api/orders', merchantA.cookies, merchantA.csrfToken, {
-      reference: `ORD-TXN-${Date.now()}`,
-      total_cents: 2500,
-      currency: 'GBP',
-    });
-    const orderId = orderRes.body.data.id;
-    const storeId = orderRes.body.data.store_id;
+    const orderId = await createTestOrder(merchantA.user.storeId, `ORD-TXN-${Date.now()}`, 2500);
+    const storeId = merchantA.user.storeId;
 
     // Insert a transaction directly (no checkout endpoint yet)
     const paymentToken = `tok-test-${Date.now()}-${Math.random().toString(36).slice(2)}`;

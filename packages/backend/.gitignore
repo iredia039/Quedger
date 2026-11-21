@@ -1,0 +1,13 @@
+# Compiled TypeScript output — never commit alongside source
+dist/
+
+# Environment — secrets must not be committed
+.env
+.env.local
+.env.*.local
+
+# TypeScript incremental build info
+*.tsbuildinfo
+
+# Test coverage
+coverage/

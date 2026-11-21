@@ -6,9 +6,10 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import type { SalesAnalytics, InventoryAnalytics } from '@store/shared';
+import type { SalesAnalytics, InventoryAnalytics, RestockRecommendations } from '@store/shared';
 import { api } from '../lib/api.js';
 import { formatCurrency } from '../lib/currency.js';
+import { AiBotIcon } from '../components/ui/AiBotIcon.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -22,6 +23,9 @@ interface Message {
   content: string;
   analytics?: SalesAnalytics;
   inventory?: InventoryAnalytics;
+  restock?: RestockRecommendations;
+  /** Whether the inventory card is relevant to this reply (question was inventory-related). */
+  showInventory?: boolean;
   isError?: boolean;
   /** true = AI-generated reply; false = deterministic fallback */
   aiGenerated?: boolean;
@@ -53,6 +57,15 @@ const MAX_CHARS = 1000;
 /** Remove Markdown bold delimiters while keeping model output as plain text. */
 function formatAssistantReply(text: string): string {
   return text.replace(/\\\*/g, '*').replace(/\*{2,}/g, '');
+}
+
+/**
+ * Returns true when the question is likely about inventory or products,
+ * so we only show the inventory/restock summary cards for relevant answers.
+ */
+function isInventoryQuestion(question: string): boolean {
+  const q = question.toLowerCase();
+  return /\b(stocks?|inventor(y|ies)|products?|restock|low.?stock|out.of.stock|availabl|inactive|draft|archived|units?|threshold)\b/.test(q);
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +115,31 @@ function InventorySummaryCard({ data }: { data: InventoryAnalytics }) {
         label="Out of stock"
         value={data.outOfStockProductsCount.toLocaleString()}
       />
+    </div>
+  );
+}
+
+function RestockSummaryCard({ data }: { data: RestockRecommendations }) {
+  if (data.recommendations.length === 0) return null;
+  return (
+    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800/50 dark:bg-amber-900/20" aria-label="Restock recommendations summary">
+      <p className="text-2xs font-medium uppercase tracking-wide text-amber-600 dark:text-amber-400 mb-1.5">
+        Restock needed · {data.recommendations.length} product{data.recommendations.length !== 1 ? 's' : ''}
+      </p>
+      <ul className="space-y-0.5">
+        {data.recommendations.slice(0, 5).map((r) => (
+          <li key={r.productId} className="flex justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+            <span className="truncate">{r.name}</span>
+            <span className="shrink-0 font-medium">
+              {r.currentStock} in stock
+              {r.suggestedQuantity != null ? ` · restock ~${r.suggestedQuantity} est.` : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {data.dataCoverageNote && (
+        <p className="mt-1.5 text-2xs text-amber-600 dark:text-amber-500">{data.dataCoverageNote}</p>
+      )}
     </div>
   );
 }
@@ -235,6 +273,9 @@ export function AssistantPage() {
         content: res.data.reply,
         analytics: res.data.analytics,
         inventory: res.data.inventory,
+        restock: res.data.restock,
+        // Only show the inventory/restock cards when the question was about inventory.
+        showInventory: isInventoryQuestion(trimmed),
         aiGenerated: res.data.aiGenerated,
       };
       setMessages((prev) => [...prev, assistantMessage]);
@@ -388,20 +429,12 @@ export function AssistantPage() {
       {!hasMessages ? (
         /* Empty state */
         <div className="card flex flex-col items-center gap-4 py-10 text-center">
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.5}
-            className="h-10 w-10 text-slate-300 dark:text-slate-600"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-900/40 ring-2 ring-brand-200 dark:ring-brand-800/50">
+            <AiBotIcon
+              size="lg"
+              className="text-brand-500 dark:text-brand-400"
             />
-          </svg>
+          </div>
           <div>
             <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
               Ask me anything about your sales, revenue, orders, products, or inventory.
@@ -590,19 +623,12 @@ function AssistantAvatar() {
   return (
     <div
       aria-hidden="true"
-      className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-900/40"
+      className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-900/40 ring-2 ring-brand-200 dark:ring-brand-800/50"
     >
-      <svg
-        viewBox="0 0 20 20"
-        fill="currentColor"
-        className="h-4 w-4 text-brand-600 dark:text-brand-400"
-      >
-        <path
-          fillRule="evenodd"
-          d="M10 2a6 6 0 00-6 6v1H3a1 1 0 000 2h1v1a6 6 0 006 6 6 6 0 006-6v-1h1a1 1 0 000-2h-1V8a6 6 0 00-6-6zm0 2a4 4 0 014 4v1H6V8a4 4 0 014-4zm-1 9a1 1 0 102 0v-1a1 1 0 10-2 0v1z"
-          clipRule="evenodd"
-        />
-      </svg>
+      <AiBotIcon
+        size="sm"
+        className="text-brand-500 dark:text-brand-400"
+      />
     </div>
   );
 }
@@ -675,18 +701,17 @@ function ChatBubble({ message }: { message: Message }) {
                 <AnalyticsSummaryCard data={message.analytics} />
               )}
 
-              {/* Inventory summary card */}
-              {message.inventory && (
+              {/* Inventory summary card — only when the question was about inventory */}
+              {message.inventory && message.showInventory && (
                 <InventorySummaryCard data={message.inventory} />
+              )}
+
+              {/* Restock summary card — only when the question was about inventory */}
+              {message.restock && message.showInventory && (
+                <RestockSummaryCard data={message.restock} />
               )}
             </div>
 
-            {/* AI badge */}
-            {message.aiGenerated === true && (
-              <p className="ml-1 text-2xs text-slate-400 dark:text-slate-500">
-                Powered by AI — figures from your store data
-              </p>
-            )}
           </>
         )}
       </div>

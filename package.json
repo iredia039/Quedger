@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "pnpm --filter @store/shared build && pnpm --parallel --filter @store/backend --filter @store/frontend dev",
     "build": "pnpm --filter @store/shared build && pnpm --filter @store/backend --filter @store/frontend build",
+    "start": "node packages/backend/dist/server.js",
     "test": "pnpm -r test",
     "lint": "pnpm -r lint",
     "db:migrate": "pnpm --filter backend db:migrate",
@@ -17,5 +18,15 @@
   },
   "devDependencies": {
     "typescript": "5.8.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "body-parser": "1.20.9",
+      "on-headers": "1.1.0",
+      "path-to-regexp": "0.1.13",
+      "qs": "6.16.1",
+      "minimatch": "11.0.1",
+      "postcss-selector-parser": "6.1.5"
+    }
   }
 }
