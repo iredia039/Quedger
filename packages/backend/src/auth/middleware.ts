@@ -17,7 +17,7 @@
  */
 
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
-import type { ApiError, AuthUser } from '@store/shared';
+import type { ApiError, AuthUser } from '@quedger/shared';
 import { query } from '../db/pool.js';
 import { config } from '../config.js';
 

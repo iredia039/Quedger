@@ -134,7 +134,7 @@ describe('ThemeToggle', () => {
   });
 
   it('renders a button with a non-empty aria-label', () => {
-    localStorage.setItem('store_theme', 'light');
+    localStorage.setItem('quedger_theme', 'light');
     render(
       <ThemeProvider>
         <ThemeToggle />
@@ -147,7 +147,7 @@ describe('ThemeToggle', () => {
   });
 
   it('aria-label reads "Switch to dark mode" when in light mode', () => {
-    localStorage.setItem('store_theme', 'light');
+    localStorage.setItem('quedger_theme', 'light');
     render(
       <ThemeProvider>
         <ThemeToggle />
@@ -157,7 +157,7 @@ describe('ThemeToggle', () => {
   });
 
   it('aria-label reads "Switch to light mode" when in dark mode', () => {
-    localStorage.setItem('store_theme', 'dark');
+    localStorage.setItem('quedger_theme', 'dark');
     render(
       <ThemeProvider>
         <ThemeToggle />
@@ -168,7 +168,7 @@ describe('ThemeToggle', () => {
 
   it('clicking the toggle changes the aria-label to the opposite theme', async () => {
     const user = userEvent.setup();
-    localStorage.setItem('store_theme', 'light');
+    localStorage.setItem('quedger_theme', 'light');
     render(
       <ThemeProvider>
         <ThemeToggle />
@@ -191,7 +191,7 @@ describe('ThemeProvider', () => {
   });
 
   it('adds the "dark" class to documentElement when dark theme is active', () => {
-    localStorage.setItem('store_theme', 'dark');
+    localStorage.setItem('quedger_theme', 'dark');
     render(
       <ThemeProvider>
         <span>child</span>
@@ -202,7 +202,7 @@ describe('ThemeProvider', () => {
 
   it('removes the "dark" class from documentElement when light theme is active', () => {
     document.documentElement.classList.add('dark');
-    localStorage.setItem('store_theme', 'light');
+    localStorage.setItem('quedger_theme', 'light');
     render(
       <ThemeProvider>
         <span>child</span>
@@ -213,18 +213,18 @@ describe('ThemeProvider', () => {
 
   it('persists the toggled theme to localStorage', async () => {
     const user = userEvent.setup();
-    localStorage.setItem('store_theme', 'light');
+    localStorage.setItem('quedger_theme', 'light');
     render(
       <ThemeProvider>
         <ThemeToggle />
       </ThemeProvider>,
     );
     await user.click(screen.getByRole('button', { name: /switch to dark mode/i }));
-    expect(localStorage.getItem('store_theme')).toBe('dark');
+    expect(localStorage.getItem('quedger_theme')).toBe('dark');
   });
 
   it('reads the stored theme from localStorage on mount', () => {
-    localStorage.setItem('store_theme', 'dark');
+    localStorage.setItem('quedger_theme', 'dark');
 
     function ReadTheme() {
       const { theme } = useTheme();

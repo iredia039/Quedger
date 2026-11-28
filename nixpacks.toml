@@ -1,4 +1,4 @@
-# Nixpacks build configuration for the Store backend on Railway.
+# Nixpacks build configuration for the Quedger backend on Railway.
 # Builds from the monorepo root; only the backend package is deployed.
 
 [phases.setup]
@@ -16,9 +16,9 @@ cmds = [
 [phases.build]
 cmds = [
   # Build the shared package first (backend imports from it)
-  "pnpm --filter @store/shared build",
+  "pnpm --filter @quedger/shared build",
   # Build the backend
-  "pnpm --filter @store/backend build"
+  "pnpm --filter @quedger/backend build"
 ]
 
 [start]

@@ -68,7 +68,7 @@ export function CheckoutFormPage() {
 
   if (items.length === 0) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center p-4">
+      <main id="main-content" className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center p-4">
         <div className="text-center">
           <CartEmptyIcon className="mx-auto h-12 w-12 text-slate-200 dark:text-slate-700 mb-4" />
           <h2 className="text-lg font-semibold text-slate-700 dark:text-slate-300">Your cart is empty</h2>
@@ -79,7 +79,7 @@ export function CheckoutFormPage() {
             </Link>
           )}
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -96,7 +96,7 @@ export function CheckoutFormPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 sm:px-6 py-8 space-y-6">
+      <main id="main-content" className="mx-auto max-w-2xl px-4 sm:px-6 py-8 space-y-6">
         <div className="rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 flex gap-3 items-start">
           <AlertIcon className="h-5 w-5 flex-shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
           <p className="text-sm text-amber-800 dark:text-amber-300">

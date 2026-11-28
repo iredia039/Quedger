@@ -8,7 +8,7 @@ import { SalesAnalyticsPanel } from '../components/analytics/SalesAnalyticsPanel
 import { InventoryAlertsSection } from '../components/inventory/InventoryAlertsSection.js';
 import { RestockRecommendationsSection } from '../components/inventory/RestockRecommendationsSection.js';
 import { formatCurrency, formatDate } from '../lib/currency.js';
-import type { DashboardMetrics } from '@store/shared';
+import type { DashboardMetrics } from '@quedger/shared';
 
 export function DashboardPage() {
   const { user } = useAuth();

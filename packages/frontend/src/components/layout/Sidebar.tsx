@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { APP_NAME } from '@store/shared';
+import { APP_NAME } from '@quedger/shared';
 import { AiBotIcon } from '../ui/AiBotIcon.js';
 
 interface NavItem {

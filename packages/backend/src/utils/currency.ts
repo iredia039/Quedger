@@ -1,5 +1,5 @@
 /**
- * Currency utilities for Store backend.
+ * Currency utilities for the Quedger backend.
  *
  * Financial values are stored as integer minor units (kobo for NGN, pence for GBP, cents for USD/EUR).
  * Conversions happen ONCE at the API boundary; never double-convert.

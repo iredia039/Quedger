@@ -24,7 +24,7 @@ importers:
 
   packages/backend:
     dependencies:
-      '@store/shared':
+      '@quedger/shared':
         specifier: workspace:*
         version: link:../shared
       argon2:
@@ -115,7 +115,7 @@ importers:
 
   packages/frontend:
     dependencies:
-      '@store/shared':
+      '@quedger/shared':
         specifier: workspace:*
         version: link:../shared
       qrcode.react:

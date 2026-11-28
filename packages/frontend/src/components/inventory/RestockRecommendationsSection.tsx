@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import type { RestockRecommendation } from '@store/shared';
+import type { RestockRecommendation } from '@quedger/shared';
 import { api } from '../../lib/api.js';
 import { EmptyState, LoadingSpinner } from '../ui/EmptyState.js';
 

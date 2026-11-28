@@ -7,7 +7,7 @@ module.exports = {
     // Map .js imports to the actual TS source files (ts-jest handles the compilation)
     '^(\\.{1,2}/.*)\\.js$': '$1',
     // Map workspace package imports
-    '^@store/shared$': '<rootDir>/../../packages/shared/src/index.ts',
+    '^@quedger/shared$': '<rootDir>/../../packages/shared/src/index.ts',
   },
   transform: {
     '^.+\\.tsx?$': [

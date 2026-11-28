@@ -22,8 +22,8 @@
 
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import type { ApiSuccess, ApiError, CheckoutResponse, PaymentStatusResponse } from '@store/shared';
-import { query } from '../db/pool.js';
+import type { ApiSuccess, ApiError, CheckoutResponse, PaymentStatusResponse } from '@quedger/shared';
+import { query, getClient } from '../db/pool.js';
 import { createOrderFromCart, getStoreBySlug, CheckoutError } from '../services/orderService.js';
 import {
   initializePaystackPayment,
@@ -202,7 +202,7 @@ checkoutRouter.post(
         'SELECT customer_email FROM orders WHERE id = $1',
         [txn.order_id],
       );
-      const customerEmail = orderResult.rows[0]?.customer_email ?? 'noreply@store-demo.example.com';
+      const customerEmail = orderResult.rows[0]?.customer_email ?? 'noreply@quedger-demo.example.com';
 
       const paystackResult = await initializePaystackPayment(
         paymentToken,
@@ -212,14 +212,54 @@ checkoutRouter.post(
         config.paystackCallbackUrl,
       );
 
-      // Store Paystack reference and auth URL (no secrets stored)
-      await query(
-        `UPDATE transactions
-         SET paystack_reference = $1, paystack_authorization_url = $2,
-             status = 'awaiting_payment', updated_at = NOW()
-         WHERE id = $3`,
-        [paystackResult.reference, paystackResult.authorizationUrl, txn.id],
-      );
+      // Atomically re-verify expiry and store the Paystack reference.
+      // This closes the window between the check above and the update below.
+      const client = await getClient();
+      let storedOk = false;
+      try {
+        await client.query('BEGIN');
+
+        // Re-read the row under lock to guard against a race with expiry
+        const recheckResult = await client.query<{ id: string; status: string; expires_at: string | null }>(
+          `SELECT id, status, expires_at FROM transactions WHERE id = $1 FOR UPDATE`,
+          [txn.id],
+        );
+        const recheck = recheckResult.rows[0];
+        if (!recheck || recheck.status !== 'awaiting_payment') {
+          await client.query('ROLLBACK');
+          const body: ApiError = { ok: false, code: 'PAYMENT_NOT_PAYABLE', message: 'This payment request is no longer available.' };
+          return res.status(409).json(body);
+        }
+        if (recheck.expires_at && new Date(recheck.expires_at) < new Date()) {
+          await client.query(
+            "UPDATE transactions SET status = 'expired', updated_at = NOW() WHERE id = $1",
+            [txn.id],
+          );
+          await client.query('COMMIT');
+          const body: ApiError = { ok: false, code: 'PAYMENT_EXPIRED', message: 'This payment request has expired.' };
+          return res.status(410).json(body);
+        }
+
+        await client.query(
+          `UPDATE transactions
+           SET paystack_reference = $1, paystack_authorization_url = $2,
+               status = 'awaiting_payment', updated_at = NOW()
+           WHERE id = $3`,
+          [paystackResult.reference, paystackResult.authorizationUrl, txn.id],
+        );
+        await client.query('COMMIT');
+        storedOk = true;
+      } catch (dbErr) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw dbErr;
+      } finally {
+        client.release();
+      }
+
+      if (!storedOk) {
+        const body: ApiError = { ok: false, code: 'PAYMENT_PROVIDER_ERROR', message: 'Could not initialize payment. Please try again.' };
+        return res.status(502).json(body);
+      }
 
       const body: ApiSuccess<{ authorizationUrl: string; reference: string }> = {
         ok: true,
@@ -370,6 +410,7 @@ storefrontRouter.get('/:storeSlug', async (req: Request, res: Response) => {
       slug: store.slug,
       description: store.description,
       defaultCurrency: store.defaultCurrency,
+      contactEmail: store.contactEmail,
     };
 
     const body: ApiSuccess<typeof publicStore> = { ok: true, data: publicStore };
@@ -413,10 +454,10 @@ storefrontRouter.get('/:storeSlug/products', async (req: Request, res: Response)
     const total = parseInt(countResult.rows[0]?.total ?? '0', 10);
 
     const productsResult = await query<{
-      id: string; name: string; description: string;
+      id: string; name: string; description: string; updated_at: string;
       price_cents: number; currency: string; image_url: string | null; stock_quantity: number;
     }>(
-      `SELECT id, name, description, price_cents, currency, image_url, stock_quantity
+      `SELECT id, name, description, price_cents, currency, image_url, stock_quantity, updated_at
        FROM products
        WHERE store_id = $1 AND status = 'active'
        ORDER BY name ASC
@@ -432,17 +473,27 @@ storefrontRouter.get('/:storeSlug/products', async (req: Request, res: Response)
       currency: p.currency,
       imageUrl: p.image_url,
       stockQuantity: p.stock_quantity,
+      updatedAt: p.updated_at,
       available: p.stock_quantity > 0,
     }));
 
+    // Strip internal ID — public buyers do not need the store's DB primary key.
+    const publicStore = {
+      name: store.name,
+      slug: store.slug,
+      description: store.description,
+      defaultCurrency: store.defaultCurrency,
+      contactEmail: store.contactEmail,
+    };
+
     const body: ApiSuccess<{
-      store: typeof store;
+      store: typeof publicStore;
       products: typeof products;
       meta: { page: number; pageSize: number; total: number; totalPages: number };
     }> = {
       ok: true,
       data: {
-        store,
+        store: publicStore,
         products,
         meta: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
       },

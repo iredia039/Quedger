@@ -4,8 +4,8 @@
  */
 
 import { getClient, query } from '../db/pool.js';
-import type { Product, ProductStatus, PaginatedData } from '@store/shared';
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@store/shared';
+import type { Product, ProductStatus, PaginatedData } from '@quedger/shared';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@quedger/shared';
 
 // ---------------------------------------------------------------------------
 // Row shape (snake_case from DB)

@@ -1,8 +1,10 @@
-# Store
+# Quedger
 
-A fintech-style demonstration merchant management and point-of-sale platform. Store provides a merchant dashboard, product catalogue, order management, QR-code-based checkout, transaction history, inventory alerts, and a read-only AI analytics assistant. Paystack is implemented in test mode only; real payments are disabled.
+A fintech-style demonstration merchant management and point-of-sale platform. Quedger provides a merchant dashboard, product catalogue, order management, QR-code-based checkout, transaction history, inventory alerts, and a read-only AI analytics assistant. Paystack is implemented in test mode only; real payments are disabled.
 
-> **Demo disclaimer:** All payments use Paystack sandbox/test mode. Store does not process real money, transfer real funds, or connect to a live payment provider. It is not certified or ready for production financial use without a separate security review, production Paystack configuration, and regulatory assessment.
+> **Demo disclaimer:** All payments use Paystack sandbox/test mode. Quedger does not process real money, transfer real funds, or connect to a live payment provider. It is not certified or ready for production financial use without a separate security review, production Paystack configuration, and regulatory assessment.
+
+Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). The checked-in Vercel and Railway manifests are templates for a sandbox/demo deployment; they do not make Quedger production-ready.
 
 ---
 
@@ -141,7 +143,7 @@ The backend enforces these boundaries independently. A prompt instruction is not
 ### How it works
 
 1. The authenticated merchant sends a natural-language question via `POST /api/assistant/query`.
-2. The backend validates the request and fetches deterministic sales analytics (`getSalesAnalytics`) and inventory intelligence (`getInventoryAnalytics`) in parallel — scoped exclusively to the authenticated merchant's store (`req.user.storeId`).
+2. The backend validates the request and fetches deterministic sales analytics (`getSalesAnalytics`) and inventory intelligence (`getInventoryAnalytics`) in parallel — scoped exclusively to the authenticated merchant's store (`req.user.storeId`). Inventory is read from PostgreSQL on every assistant question, so stock changes appear on the next question without waiting for a cache refresh.
 3. The backend constructs a structured prompt containing the merchant's question, pre-calculated sales analytics JSON, and inventory intelligence JSON. The model receives these figures as authoritative data it must not override.
 4. The response is returned with both the AI-generated explanation, raw sales analytics figures, **and** deterministic inventory figures (`inventory`), so the UI can display exact metrics reliably even if AI is unavailable.
 5. AI output is rendered as plain text — never interpreted as HTML or JavaScript.
@@ -165,7 +167,7 @@ When `AI_API_KEY` is missing or the provider returns an error, the endpoint retu
 ### Local setup
 
 1. Copy `packages/backend/.env.example` to `packages/backend/.env` (or configure the same variables in the backend process environment).
-2. Add your OpenRouter key only to the backend's `AI_API_KEY` variable. Keep it empty to run without AI; verified analytics, inventory intelligence, and the rest of Store continue to work.
+2. Add your OpenRouter key only to the backend's `AI_API_KEY` variable. Keep it empty to run without AI; verified analytics, inventory intelligence, and the rest of Quedger continue to work.
 3. Optionally set `AI_MODEL` to another model slug listed by OpenRouter. Never use a frontend or `VITE_` variable for this key.
 
 The `.env` and `.env.*.local` patterns are ignored by Git, including under `packages/backend/`. The example file contains an empty key placeholder. Automated tests disable provider calls and do not need a key.
@@ -200,6 +202,8 @@ Rate limit: 20 requests per 15 minutes per IP. The in-memory limiter is per appl
 ### Known limitations
 
 - The assistant can only explain data that the analytics and inventory services support. It cannot answer questions about refunds, discounts, or per-customer metrics because those are not tracked in the current schema.
+- Product availability uses `status = active AND stock_quantity > 0`. The assistant receives the exact available-product count and a name-sorted list capped at 50 products; it is told to disclose when that list is capped. A specific product question is matched against the current database record. This avoids unbounded catalogue reads for large stores.
+- Availability is fetched from PostgreSQL for every assistant query, not cached. The inventory summary displays current available product names and quantities (up to six in the interface); the assistant receives up to 50 names and the cap indicator. Low stock does not mean unavailable: an active product with positive stock remains purchasable.
 - Payment verification depends on Paystack webhook configuration. If Paystack is not configured, no orders will appear as completed sales, and the assistant will note this in the limitations array.
 - AI-generated text is not authoritative. Exact figures from `analytics` and `inventory` in the response are always the source of truth.
 
@@ -207,7 +211,7 @@ Rate limit: 20 requests per 15 minutes per IP. The in-memory limiter is per appl
 
 ## Inventory Alerts & Restock Recommendations (Day 9)
 
-Store includes read-only inventory alerts and AI-assisted restocking recommendations so merchants can see which products need attention and restocking priority — without the AI making any changes.
+Quedger includes read-only inventory alerts and AI-assisted restocking recommendations so merchants can see which products need attention and restocking priority — without the AI making any changes.
 
 ### Inventory alerts
 
@@ -299,7 +303,7 @@ The AI assistant remains strictly read-only: it cannot modify products or invent
 ## Folder structure
 
 ```
-store/
+quedger/
 ├── packages/
 │   ├── backend/                  Express API
 │   │   ├── src/
@@ -389,18 +393,20 @@ store/
 
 ```bash
 git clone <repo-url>
-cd store
+cd quedger
 pnpm install
 ```
 
 ### 2. Create the database
 
 ```bash
-createdb store_dev
-psql store_dev -c "CREATE USER store_app WITH PASSWORD 'your_password';"
-psql store_dev -c "GRANT ALL PRIVILEGES ON DATABASE store_dev TO store_app;"
-psql store_dev -c "GRANT ALL ON SCHEMA public TO store_app;"
+createdb quedger_dev
+psql quedger_dev -c "CREATE USER quedger_app WITH PASSWORD 'your_password';"
+psql quedger_dev -c "GRANT ALL PRIVILEGES ON DATABASE quedger_dev TO quedger_app;"
+psql quedger_dev -c "GRANT ALL ON SCHEMA public TO quedger_app;"
 ```
+
+New local setup uses `quedger_dev` and `quedger_app`. Existing installations should keep their current `DATABASE_URL` and database role unchanged; this rename does not rename or migrate an existing database, so existing data remains in place.
 
 ### 3. Configure environment variables
 
@@ -446,12 +452,15 @@ pnpm dev
 | `NODE_ENV` | — | `development` / `test` / `production` |
 | `PORT` | — | Backend port (default: `3001`) |
 | `CORS_ORIGIN` | — | Allowed frontend origin (default: `http://localhost:5173`) |
+| `CROSS_ORIGIN_COOKIES` | — | Set true for the separate HTTPS frontend/API deployment; enables Secure, SameSite=None cookies |
 | `DB_SSL` | — | `true` to require TLS (required in production) |
-| `SESSION_COOKIE_NAME` | — | Cookie name (default: `store.sid`) |
+| `DB_POOL_MAX` | — | Maximum PostgreSQL connections per backend instance (default: `10`) |
+| `VITE_API_URL` | Production build | Public HTTPS backend origin embedded in the frontend bundle; never put secrets in `VITE_` variables |
+| `SESSION_COOKIE_NAME` | — | Cookie name (default: `quedger.sid`) |
 | `SESSION_MAX_AGE` | — | Session lifetime in seconds (default: `86400`) |
 | `LOG_LEVEL` | — | `trace` / `debug` / `info` / `warn` / `error` |
 | `PAYSTACK_SECRET_KEY` | — | Paystack test key (`sk_test_...`) only. Missing or live-mode keys disable new payment initialization with 503. |
-| `PAYSTACK_CALLBACK_URL` | — | Redirect URL after Paystack payment (default: `http://localhost:5173/payment/callback`) |
+| `PAYSTACK_CALLBACK_URL` | — | Backend callback URL after Paystack payment (default: `http://localhost:3001/api/checkout/paystack/callback`) |
 | `ANALYTICS_TIMEZONE` | — | IANA timezone for analytics date boundaries and daily grouping (default: `Africa/Lagos`) |
 | `AI_API_KEY` | — | OpenRouter API key (`sk-or-v1-...`). Without it, the assistant returns a graceful unavailable message. Get one at [openrouter.ai/keys](https://openrouter.ai/keys). |
 | `AI_MODEL` | — | OpenRouter model slug (default: `google/gemini-3.8-flash`). **Verify this slug exists at [openrouter.ai/models](https://openrouter.ai/models) before use** — model slugs change over time and a stale slug will cause the AI assistant to fail silently. |
@@ -644,10 +653,10 @@ pnpm db:migrate:rollback   # Roll back the last applied migration
 
 ```bash
 pnpm test                    # All workspaces
-pnpm --filter backend test   # Backend only, run serially (database-backed suites)
-pnpm --filter frontend test  # Frontend only
+pnpm --filter @quedger/backend test   # Backend only, run serially (database-backed suites)
+pnpm --filter @quedger/frontend test  # Frontend only
 pnpm lint                    # Requires ESLint; it is not currently installed in the workspace
-pnpm build                   # Shared, backend and production frontend builds
+VITE_API_URL=https://api.example.com pnpm build # Production build needs the public backend origin
 ```
 
 ### Historical Day 9 test snapshot
@@ -857,8 +866,8 @@ api.test.ts (5 tests) ✓ first product submission after token fetch
 
 **Light/dark mode:**
 - `ThemeProvider` manages theme state and applies/removes the `dark` class on `document.documentElement`
-- Theme persisted to `localStorage` under key `store_theme`
-- Flash prevention: inline `<script>` in `index.html` applies the stored theme before React mounts — no visible flash on reload
+- Theme persisted to `localStorage` under key `quedger_theme` (existing `store_theme` preferences are read during the transition)
+- Flash prevention: same-origin `public/theme-init.js` applies the stored theme before React mounts; it avoids an inline executable script so the deployed frontend can use a stricter script CSP.
 - OS preference (`prefers-color-scheme`) used as fallback when no stored preference exists
 - `ThemeToggle` button with sun/moon icons, accessible `aria-label` and `title`, keyboard-focusable
 - Toggle present on: login, register, storefront, payment pages (top-right), and in the authenticated merchant Topbar
@@ -1008,3 +1017,46 @@ The dependency review identified vulnerable production and development transitiv
 Verification on 2026-11-02: `env PAYSTACK_SECRET_KEY= AI_API_KEY= pnpm test` passed (10 backend suites / 211 tests; 3 frontend files / 45 tests); `pnpm build` passed; `pnpm db:migrate` found 0 pending migrations; `git diff --check` passed; Argon2 hash/verify passed; `packages/backend/.env` is ignored and untracked. `pnpm lint` could not run because ESLint is not installed. React emits non-failing `act(...)` test warnings. The SPA returned HTTP 200 for all listed frontend route paths and the catch-all route. Login screenshots were inspected at 390×844 and 1440×1000 and fit both viewports. Keyboard/screen-reader review, real-device checkout/QR scanning, provider-backed Paystack/AI testing, and representative load/concurrency tests remain unverified.
 
 Order creation is available only through `POST /api/checkout/cart`; the removed `/api/orders` POST and `/api/orders/:id/status` PATCH routes are intentionally unsupported. Order and payment cancellation/refund workflows remain unimplemented and must not be represented as completed operations.
+
+---
+
+## Security hardening pass (2026-11-22)
+
+- In production, the backend rejects every plaintext HTTP request, including health and API routes, with `426 HTTPS_REQUIRED`; it does not redirect request bodies. TLS may terminate at the configured one-hop trusted reverse proxy. HSTS remains enabled through Helmet. Production `CORS_ORIGIN` entries and `PAYSTACK_CALLBACK_URL` must use HTTPS, so the local HTTP defaults in `.env.example` must be changed for deployment.
+- The payment page now places the merchant name from the backend's Store record and the exact database-calculated amount together under a clear confirmation prompt. This confirms which Store record and amount the payment request identifies; Quedger does not independently verify a merchant's legal identity.
+- Argon2id password hashing and the per-IP login rate limit were already present and remain in use.
+
+### Security work still required
+
+- **Dynamic browser payload signing was not added.** A signing secret shipped to a browser is available to anyone who can run or inspect that browser, so it cannot authenticate a request or stop a modified client. HTTPS protects requests in transit, while the existing CSRF protection blocks cross-site submission. If a separate device/request signature is required, use a standard asymmetric credential enrollment design (for example, WebAuthn) with server-side replay protection; do not invent a shared-secret browser protocol.
+- **Email verification and MFA are not implemented.** The current project has no transactional email provider configuration or factor enrollment/recovery flow. Registration still creates an authenticated account without email verification, and sensitive store changes do not require a second factor. These controls must be implemented with a configured delivery channel and a complete enrollment, challenge, recovery, and rate-limit flow before production use.
+- The checkout label reflects a backend-controlled store display name, not a validated legal business identity or a cryptographic guarantee about what a separate QR reader displays. Customers should compare this name and the exact amount with their intended purchase.
+
+The application remains a demonstration platform, not certified or production-ready for financial use. The controls above have not had an independent security review.
+
+### Checks run for this pass
+
+- `pnpm build` passed for shared, backend, and frontend packages.
+- `git diff --check` passed.
+- `pnpm test` passed all 45 frontend tests. Backend completed with 9/10 suites and 210/211 tests; one `day5.test.ts` registration test exceeded Jest's 5-second timeout. Rerunning `day5.test.ts` alone passed all 41 tests, consistent with a transient timeout.
+- The HTTPS rejection branch was compile-checked but not exercised in a production-mode HTTP integration test. No browser screenshot, narrow viewport inspection, keyboard review, dependency audit, or independent security review was performed for this pass.
+
+---
+
+## Interface usability additions (2026-11-23)
+
+The merchant shell now includes a search dialog for Quedger sections/tools and server-filtered product matches (also opened with Ctrl+K / ⌘K), a scroll-position indicator, a back-to-top control, a help panel with expandable FAQs, a first-party cookie notice, and a skip-to-content link. The header remains sticky and the existing mobile navigation drawer, theme switcher, password visibility control, loading indicators, and product archive/delete confirmation dialogs remain in place. Buttons receive a consistent hover treatment, and the print stylesheet removes navigation and floating controls while keeping report content readable. The 404 screen now gives useful navigation options and identifies the demo.
+
+The QR Checkout page can copy the merchant storefront URL and reports whether the clipboard operation succeeded. Storefront and merchant help views include expandable, payment-aware FAQ answers. The FAQs explicitly state that Paystack test mode does not transfer real funds and that browser redirects do not prove payment.
+
+### UI follow-up (2026-11-24)
+
+- Merchant search covers navigation, products, orders, and transactions. Record searches are bounded, parameterized, and scoped to the authenticated merchant's store. Search results open filtered product, order, and transaction lists.
+- Customer storefront product cards and the merchant product list show each product's last update date. Quedger has no blog/post content model, so product listings are the content items that receive update dates.
+- Customer storefronts have a floating Contact button. It uses the store's configured contact email, now explicitly included in the public storefront response; the internal store ID is not exposed. A store without a contact email shows an unavailable state.
+- The storefront update request form opens a prefilled email draft to the configured store contact and tells buyers to send it to complete signup. This avoids collecting or storing an email address. No newsletter delivery provider is configured, so the site does not claim a subscription is complete or send campaigns.
+- Fenced code returned by the read-only assistant is rendered as text in code blocks and includes a copy control. AI output is never interpreted as HTML.
+- The merchant's shared storefront URL carries `utm_source=quedger`, `utm_medium=merchant_dashboard`, and `utm_campaign=storefront`. Provider-generated Paystack authorization URLs remain intact so tracking parameters cannot interfere with payment. Quedger has no separate analytics sink configured to persist campaign visits.
+- The cookie notice describes essential session cookies and browser-stored preferences only. It does not introduce analytics or advertising cookies.
+
+This UI follow-up has not had a keyboard/screen-reader or device-width audit. Automated tests were not run for this change. Existing project limitations concerning live payments, production security review, and representative capacity testing still apply.

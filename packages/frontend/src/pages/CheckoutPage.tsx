@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth.js';
 export function CheckoutPage() {
   const { user } = useAuth();
   const [storeSlug, setStoreSlug] = useState<string | null>(null);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
 
   useEffect(() => {
     if (user?.storeSlug) {
@@ -16,32 +17,47 @@ export function CheckoutPage() {
     }
   }, [user]);
 
-  const storefrontUrl = storeSlug ? `${window.location.origin}/store/${storeSlug}` : null;
+  const storefrontUrl = storeSlug
+    ? `${window.location.origin}/store/${encodeURIComponent(storeSlug)}?utm_source=store&utm_medium=merchant_dashboard&utm_campaign=storefront`
+    : null;
+
+  async function copyStoreLink() {
+    if (!storefrontUrl) return;
+    try {
+      await navigator.clipboard.writeText(storefrontUrl);
+      setCopyState('copied');
+    } catch {
+      setCopyState('error');
+    }
+    window.setTimeout(() => setCopyState('idle'), 2500);
+  }
 
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">QR Checkout</h2>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Share your store link or QR code with customers so they can browse and pay.
-        </p>
       </div>
 
       <div className="card">
         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">Your Store Link</h3>
         {storefrontUrl ? (
-          <div className="flex items-center gap-3">
-            <code className="flex-1 rounded-lg border border-border dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-700 dark:text-slate-300 break-all">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <code className="min-w-0 flex-1 rounded-lg border border-border dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-700 dark:text-slate-300 break-all">
               {storefrontUrl}
             </code>
-            <a
+            <div className="flex shrink-0 gap-2">
+              <button type="button" onClick={copyStoreLink} className="btn-secondary" aria-live="polite">
+                {copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy unavailable' : 'Copy link'}
+              </button>
+              <a
               href={storefrontUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 transition-colors whitespace-nowrap"
+              className="btn-primary whitespace-nowrap"
             >
               Open →
             </a>
+            </div>
           </div>
         ) : (
           <div className="h-10 bg-slate-100 dark:bg-slate-700 rounded-lg animate-pulse" />

@@ -20,7 +20,7 @@ import type {
   SalesAnalytics,
   InventoryAnalytics,
   RestockRecommendations,
-} from '@store/shared';
+} from '@quedger/shared';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,7 +34,7 @@ export type AiResult =
 // System prompt — verbatim as specified; must remain a constant
 // ---------------------------------------------------------------------------
 
-const SYSTEM_PROMPT = `You are a read-only business assistant for a merchant store platform called Store.
+const SYSTEM_PROMPT = `You are a read-only business assistant for the Quedger merchant platform.
 
 Your role:
 - Answer questions about the merchant's sales performance, products, and inventory using ONLY the authoritative data provided below.
@@ -49,6 +49,7 @@ Your role:
 Inventory status definitions (strictly distinguish these — never treat as interchangeable):
 - Total products: all products belonging to the merchant.
 - Available products: products that can currently be purchased according to store rules (status is active and stock quantity is greater than zero).
+- For questions asking which products are available, use the provided availableProducts list and include their current stock quantities. It is sorted by product name and may be capped; when availableProductsTruncated is true, say the list shows the first 50 and do not imply it is complete.
 - Low-stock products: products whose known stock quantity is above zero but at or below their configured low-stock threshold. A low-stock product with active status is still available for purchase.
 - Out-of-stock products: products with a verified stock quantity of zero.
 - Unavailable products: products that cannot currently be purchased (either inactive status or out of stock).
@@ -163,6 +164,8 @@ ${analyticsContext}
       {
         totalProducts: inventory.totalProducts,
         availableProductsCount: inventory.availableProductsCount,
+        availableProducts: inventory.availableProducts,
+        availableProductsTruncated: inventory.availableProductsTruncated,
         lowStockProductsCount: inventory.lowStockProductsCount,
         outOfStockProductsCount: inventory.outOfStockProductsCount,
         unavailableProductsCount: inventory.unavailableProductsCount,

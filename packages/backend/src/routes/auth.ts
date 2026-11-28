@@ -5,8 +5,8 @@ import { getClient, query } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { loadUser, optionalLoadUser } from '../auth/middleware.js';
 import { config } from '../config.js';
-import type { ApiSuccess, ApiError, AuthUser, AuthSession, AuthMeResponse } from '@store/shared';
-import { isValidEmail, isNonEmptyString } from '@store/shared';
+import type { ApiSuccess, ApiError, AuthUser, AuthSession, AuthMeResponse } from '@quedger/shared';
+import { isValidEmail, isNonEmptyString } from '@quedger/shared';
 
 export const authRouter = Router();
 
@@ -327,8 +327,17 @@ authRouter.post('/logout', (req: Request, res: Response) => {
       return res.status(500).json(body);
     }
 
-    // Clear the session cookie on the client
-    res.clearCookie(config.sessionCookieName, { path: '/' });
+    // Clear the session cookie on the client.
+    // Cookie attributes must match those used when setting the cookie so browsers
+    // actually delete it (required by RFC 6265 and all modern browsers).
+    const cookieOptions = {
+      path: '/',
+      sameSite: (config.crossOrigin ? 'none' : 'lax') as 'none' | 'lax',
+      secure: config.crossOrigin || config.env === 'production',
+    };
+    res.clearCookie(config.sessionCookieName, cookieOptions);
+    // Also clear the CSRF cookie so the client doesn't hold a stale token.
+    res.clearCookie('quedger.csrf', cookieOptions);
 
     const body: ApiSuccess<null> = { ok: true, data: null };
     res.status(200).json(body);

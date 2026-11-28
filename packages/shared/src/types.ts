@@ -315,6 +315,7 @@ export interface StorefrontProduct {
   currency: string;
   imageUrl: string | null;
   stockQuantity: number;
+  updatedAt: string;
   /** True if product is active and in stock */
   available: boolean;
 }
@@ -324,6 +325,8 @@ export interface StorefrontInfo {
   slug: string;
   description: string | null;
   defaultCurrency: string;
+  /** Merchant-published contact address for customer questions. */
+  contactEmail: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +356,10 @@ export interface InventoryAnalytics {
   totalProducts: number;
   /** Number of products currently available for purchase (status = 'active' and stock > 0). */
   availableProductsCount: number;
+  /** First 50 currently purchasable products, sorted by name. */
+  availableProducts: ProductStockItem[];
+  /** True when more than 50 products are currently purchasable. */
+  availableProductsTruncated: boolean;
   /** Number of products running low on stock (stock > 0 and stock <= lowStockThreshold). */
   lowStockProductsCount: number;
   /** Number of products with verified stock quantity of zero. */

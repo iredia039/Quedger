@@ -1,5 +1,5 @@
 {
-  "name": "@store/frontend",
+  "name": "@quedger/frontend",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "lint": "eslint src --ext .ts,.tsx"
   },
   "dependencies": {
-    "@store/shared": "workspace:*",
+    "@quedger/shared": "workspace:*",
     "qrcode.react": "3.1.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth.tsx';
-import { APP_NAME } from '@store/shared';
+import { APP_NAME } from '@quedger/shared';
 import { PasswordInput } from '../components/ui/PasswordInput.tsx';
 import { ThemeToggle } from '../components/ui/ThemeToggle.tsx';
 
@@ -9,7 +9,9 @@ export function LoginPage() {
   const { login, loading, error, clearError } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const redirect = (location.state as { from?: string })?.from ?? '/dashboard';
+  const rawRedirect = (location.state as { from?: string })?.from ?? '/dashboard';
+  // Guard against open redirect — only follow same-origin paths
+  const redirect = typeof rawRedirect === 'string' && rawRedirect.startsWith('/') ? rawRedirect : '/dashboard';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,7 +36,7 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface-subtle dark:bg-slate-900 px-4">
+    <main id="main-content" className="flex min-h-screen items-center justify-center bg-surface-subtle dark:bg-slate-900 px-4">
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
@@ -107,6 +109,6 @@ export function LoginPage() {
         </div>
 
       </div>
-    </div>
+    </main>
   );
 }

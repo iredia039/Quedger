@@ -1,11 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { useCart } from '../lib/cart.js';
-import { formatCurrency } from '../lib/currency.js';
+import { formatCurrency, formatDate } from '../lib/currency.js';
 import { LoadingSpinner } from '../components/ui/EmptyState.js';
 import { ThemeToggle } from '../components/ui/ThemeToggle.js';
-import type { StorefrontProduct, StorefrontInfo } from '@store/shared';
+import { Modal } from '../components/ui/Modal.js';
+import type { StorefrontProduct, StorefrontInfo } from '@quedger/shared';
 
 export function StorefrontPage() {
   const { storeSlug } = useParams<{ storeSlug: string }>();
@@ -19,6 +20,9 @@ export function StorefrontPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
+  const [contactOpen, setContactOpen] = useState(false);
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'ready' | 'unavailable'>('idle');
 
   const load = useCallback(async () => {
     if (!storeSlug) return;
@@ -49,6 +53,19 @@ export function StorefrontPage() {
   }, [addItem, storeSlug]);
 
   const cartCurrency = cartState.items[0]?.currency ?? store?.defaultCurrency ?? 'NGN';
+
+  function requestNewsletter(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!store?.contactEmail) {
+      setNewsletterStatus('unavailable');
+      return;
+    }
+    const subject = `Newsletter signup request for ${store.name}`;
+    const body = `Please add ${newsletterEmail.trim()} to the ${store.name} newsletter.`;
+    window.location.href = `mailto:${encodeURIComponent(store.contactEmail)}?${new URLSearchParams({ subject, body })}`;
+    setNewsletterStatus('ready');
+    setNewsletterEmail('');
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900">
@@ -93,14 +110,7 @@ export function StorefrontPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 sm:px-6 py-8">
-        <div className="mb-6 rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 flex gap-3 items-start">
-          <AlertIcon className="h-5 w-5 flex-shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
-          <p className="text-sm text-amber-800 dark:text-amber-300">
-            Payments are simulated using Paystack test mode and do not transfer real funds.
-          </p>
-        </div>
-
+      <main id="main-content" className="mx-auto max-w-5xl px-4 sm:px-6 py-8">
         {error && (
           <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 px-4 py-3 mb-6 text-sm text-red-700 dark:text-red-300" role="alert">
             {error}
@@ -156,9 +166,82 @@ export function StorefrontPage() {
                 </button>
               </div>
             )}
+
+            <section className="mt-12 border-t border-border pt-8 dark:border-slate-700" aria-labelledby="store-faq-title">
+              <h2 id="store-faq-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Common questions</h2>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <details className="faq-item">
+                  <summary>When is an order confirmed?</summary>
+                  <p>The order is confirmed after the backend verifies the payment with Paystack. A redirect, receipt screenshot, or QR scan alone does not confirm payment.</p>
+                </details>
+                <details className="faq-item">
+                  <summary>Are these real payments?</summary>
+                  <p>This Quedger demo uses Paystack test mode. No real funds are transferred.</p>
+                </details>
+                <details className="faq-item">
+                  <summary>What if an item becomes unavailable?</summary>
+                  <p>Availability is checked by the server when you place the order. If the order cannot be created, review your cart and try again.</p>
+                </details>
+                <details className="faq-item">
+                  <summary>How do I contact this merchant?</summary>
+                  <p>{store?.contactEmail ? `Use the Contact button to email ${store.name} about your order or a product.` : 'This store has not published a contact email. Use a contact channel supplied directly by the merchant.'}</p>
+                </details>
+              </div>
+            </section>
+
           </>
         )}
+
+        {!loading && !error && (
+          <section className="mt-12 rounded-xl border border-border bg-white p-5 dark:border-slate-700 dark:bg-slate-800 sm:p-6" aria-labelledby="newsletter-title">
+            <div className="max-w-2xl">
+              <h2 id="newsletter-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Get store updates</h2>
+              <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Request occasional product and store news. Your email app will open a draft addressed to this store; nothing is saved by this website.</p>
+              <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={requestNewsletter}>
+                <label className="sr-only" htmlFor="newsletter-email">Email address</label>
+                <input
+                  id="newsletter-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                  className="input"
+                  placeholder="you@example.com"
+                  value={newsletterEmail}
+                  onChange={(event) => { setNewsletterEmail(event.target.value); setNewsletterStatus('idle'); }}
+                />
+                <button type="submit" className="btn-primary shrink-0">Request updates</button>
+              </form>
+              {newsletterStatus === 'ready' && <p className="mt-3 text-sm text-emerald-700 dark:text-emerald-300" role="status">Your email app should open with a request. Send it there to complete signup.</p>}
+              {newsletterStatus === 'unavailable' && <p className="mt-3 text-sm text-amber-700 dark:text-amber-300" role="status">This store has not configured a public contact address, so newsletter requests are unavailable.</p>}
+            </div>
+          </section>
+        )}
       </main>
+
+      <button
+        type="button"
+        onClick={() => setContactOpen(true)}
+        className="btn-primary fixed bottom-24 right-4 z-20 shadow-card-hover print:hidden sm:bottom-6 sm:right-6"
+        aria-label={`Contact ${store?.name ?? 'this store'}`}
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="h-4 w-4">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z" />
+        </svg>
+        Contact
+      </button>
+      <Modal open={contactOpen} onClose={() => setContactOpen(false)} title={`Contact ${store?.name ?? 'this store'}`} size="sm">
+        {store?.contactEmail ? (
+          <div>
+            <p className="text-sm text-slate-600 dark:text-slate-300">For product or order questions, email this store:</p>
+            <a className="mt-3 inline-flex break-all font-medium text-brand-700 underline hover:text-brand-800 dark:text-brand-300 dark:hover:text-brand-200" href={`mailto:${encodeURIComponent(store.contactEmail)}`}>
+              {store.contactEmail}
+            </a>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-600 dark:text-slate-300">This store has not published a contact email yet. Please use a contact channel provided directly by the merchant.</p>
+        )}
+      </Modal>
 
       {itemCount > 0 && (
         <div className="fixed bottom-4 left-0 right-0 flex justify-center px-4 sm:hidden">
@@ -200,6 +283,7 @@ function ProductCard({
         {product.description && (
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">{product.description}</p>
         )}
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Updated {formatDate(product.updatedAt)}</p>
 
         <div className="mt-3 flex items-center justify-between">
           <span className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -250,13 +334,6 @@ function BoxIcon({ className }: { className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className={className}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-    </svg>
-  );
-}
-function AlertIcon({ className }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={className}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
     </svg>
   );
 }

@@ -23,8 +23,8 @@ import type {
   InventoryAlertSeverity,
   RestockRecommendation,
   RestockRecommendations,
-} from '@store/shared';
-import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@store/shared';
+} from '@quedger/shared';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@quedger/shared';
 
 // ---------------------------------------------------------------------------
 // Inventory summary row
@@ -36,7 +36,7 @@ interface ProductStockRow {
   description: string;
   price_cents: number;
   currency: string;
-  status: import('@store/shared').ProductStatus;
+  status: import('@quedger/shared').ProductStatus;
   image_url: string | null;
   stock_quantity: number;
   low_stock_threshold: number;
@@ -260,6 +260,7 @@ export async function getInventoryAnalytics(
   // 2. Fetch specific lists in parallel
   const [
     lowStockResult,
+    availableResult,
     outOfStockResult,
     unavailableResult,
     inactiveResult,
@@ -272,6 +273,15 @@ export async function getInventoryAnalytics(
        WHERE store_id = $1 AND stock_quantity > 0 AND stock_quantity <= low_stock_threshold
        ORDER BY stock_quantity ASC, name ASC
        LIMIT 50`,
+      [storeId],
+    ),
+    // Current purchasable products. Keep this list bounded for large stores;
+    // the aggregate availableProductsCount above remains exact.
+    query<ProductStockRow>(
+      `SELECT ${PRODUCT_COLUMNS} FROM products
+       WHERE store_id = $1 AND status = 'active' AND stock_quantity > 0
+       ORDER BY name ASC
+       LIMIT 51`,
       [storeId],
     ),
     // Out of stock: stock = 0
@@ -317,6 +327,8 @@ export async function getInventoryAnalytics(
   ]);
 
   const lowStockProducts = lowStockResult.rows.map(mapItem);
+  const availableProductsTruncated = availableResult.rows.length > 50;
+  const availableProducts = availableResult.rows.slice(0, 50).map(mapItem);
   const outOfStockProducts = outOfStockResult.rows.map(mapItem);
 
   const unavailableProducts: InventoryUnavailableItem[] = unavailableResult.rows.map((r) => {
@@ -401,6 +413,8 @@ export async function getInventoryAnalytics(
   return {
     totalProducts,
     availableProductsCount,
+    availableProducts,
+    availableProductsTruncated,
     lowStockProductsCount,
     outOfStockProductsCount,
     unavailableProductsCount,
@@ -617,8 +631,9 @@ export async function getRestockRecommendations(
     totalUnitsSold += units;
   }
 
-  // All products for the store — recommendations are generated for those
-  // needing attention, but every product is considered so nothing is missed.
+  // All active products for the store. Bounded to avoid loading an entire
+  // large catalogue into memory — recommendations are still generated for every
+  // product returned and sorted by name so coverage is deterministic.
   const productsResult = await query<{
     id: string;
     name: string;
@@ -629,7 +644,8 @@ export async function getRestockRecommendations(
     `SELECT id, name, stock_quantity, low_stock_threshold, status
      FROM products
      WHERE store_id = $1 AND status = 'active'
-     ORDER BY name ASC`,
+     ORDER BY stock_quantity ASC, name ASC
+     LIMIT 500`,
     [storeId],
   );
 

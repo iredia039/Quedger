@@ -482,7 +482,7 @@ describe('Store ownership and data isolation', () => {
     const productId = createRes.body.data.id;
 
     const merchantB = await registerUser(uniqueEmail());
-    const updateRes = await authedRequest('put', `/api/products/${productId}`, merchantB.cookies, merchantB.csrfToken, {
+    const updateRes = await authedRequest('patch', `/api/products/${productId}`, merchantB.cookies, merchantB.csrfToken, {
       name: 'Hijacked Product',
     });
     expect(updateRes.status).toBe(403);

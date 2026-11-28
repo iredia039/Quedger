@@ -1,4 +1,4 @@
-import type { ProductStatus, OrderStatus, PaymentStatus } from '@store/shared';
+import type { ProductStatus, OrderStatus, PaymentStatus } from '@quedger/shared';
 
 type AnyStatus = ProductStatus | OrderStatus | PaymentStatus | 'low_stock' | 'ok_stock';
 

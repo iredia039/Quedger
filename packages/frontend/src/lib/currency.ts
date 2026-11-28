@@ -1,5 +1,5 @@
 /**
- * Currency formatting utilities for the Store frontend.
+ * Currency formatting utilities for the Quedger frontend.
  *
  * All monetary values are stored and received as integer minor units (kobo for NGN).
  * Never perform arithmetic on formatted strings — always work with minor units.

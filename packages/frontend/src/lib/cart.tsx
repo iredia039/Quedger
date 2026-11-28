@@ -17,7 +17,7 @@ import {
   useCallback,
   type ReactNode,
 } from 'react';
-import type { CartItem, StorefrontProduct } from '@store/shared';
+import type { CartItem, StorefrontProduct } from '@quedger/shared';
 
 // ---------------------------------------------------------------------------
 // State and actions

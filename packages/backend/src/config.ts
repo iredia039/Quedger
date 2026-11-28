@@ -27,8 +27,9 @@ function optional(name: string, fallback: string): string {
 function optionalInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
-  const n = parseInt(raw, 10);
-  if (isNaN(n)) throw new Error(`Environment variable ${name} must be an integer, got: ${raw}`);
+  if (!/^\d+$/.test(raw)) throw new Error(`Environment variable ${name} must be a positive integer`);
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`Environment variable ${name} must be a positive integer`);
   return n;
 }
 
@@ -59,7 +60,7 @@ export const config = {
 
   // Session security
   sessionSecret: required('SESSION_SECRET'),
-  sessionCookieName: optional('SESSION_COOKIE_NAME', 'store.sid'),
+  sessionCookieName: optional('SESSION_COOKIE_NAME', 'quedger.sid'),
   sessionMaxAge: optionalInt('SESSION_MAX_AGE', 86_400), // 24 hours in seconds
 
   // Feature flags
@@ -88,11 +89,82 @@ export const config = {
   aiMaxTokens: optionalInt('AI_MAX_TOKENS', 1024),
 } as const;
 
+if (!['development', 'test', 'production'].includes(config.env)) {
+  throw new Error('NODE_ENV must be development, test, or production');
+}
+
 // Validate the analytics timezone early so a typo fails at startup, not on a request.
 try {
   new Intl.DateTimeFormat('en-US', { timeZone: config.analyticsTimeZone });
 } catch {
   throw new Error(`ANALYTICS_TIMEZONE is not a valid IANA timezone: ${config.analyticsTimeZone}`);
+}
+
+if (config.env === 'production') {
+  const unsafePlaceholder = /change.?me|replace.?me|example|dummy/i;
+  if (config.sessionSecret.length < 32 || unsafePlaceholder.test(config.sessionSecret)) {
+    throw new Error('SESSION_SECRET must be a unique random value of at least 32 characters in production');
+  }
+  let databaseUrl: URL;
+  try {
+    databaseUrl = new URL(config.db.url);
+  } catch {
+    throw new Error('DATABASE_URL must be a valid PostgreSQL connection URL');
+  }
+  if (
+    !['postgres:', 'postgresql:'].includes(databaseUrl.protocol) ||
+    ['localhost', '127.0.0.1', '::1', '[::1]'].includes(databaseUrl.hostname)
+  ) {
+    throw new Error('DATABASE_URL must point to a remote PostgreSQL service in production');
+  }
+  if (
+    unsafePlaceholder.test(decodeURIComponent(databaseUrl.username)) ||
+    unsafePlaceholder.test(decodeURIComponent(databaseUrl.password)) ||
+    databaseUrl.hostname.endsWith('.example.com')
+  ) {
+    throw new Error('DATABASE_URL must contain real production credentials, not example placeholders');
+  }
+  if (!config.db.ssl) {
+    throw new Error('DB_SSL=true is required for production database connections');
+  }
+  if (!config.crossOrigin) {
+    throw new Error('CROSS_ORIGIN_COOKIES=true is required for the separate Vercel frontend and Railway API');
+  }
+
+  for (const origin of config.corsOrigin.split(',').map((value) => value.trim())) {
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(origin);
+    } catch {
+      throw new Error('CORS_ORIGIN must contain valid HTTPS frontend origins in production');
+    }
+    if (
+      parsedOrigin.protocol !== 'https:' ||
+      parsedOrigin.origin !== origin ||
+      ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsedOrigin.hostname)
+    ) {
+      throw new Error('CORS_ORIGIN must contain HTTPS origins without paths or localhost in production');
+    }
+  }
+
+  let callback: URL;
+  try {
+    callback = new URL(config.paystackCallbackUrl);
+  } catch {
+    throw new Error('PAYSTACK_CALLBACK_URL must be an absolute HTTPS URL in production');
+  }
+  if (
+    callback.protocol !== 'https:' ||
+    ['localhost', '127.0.0.1', '::1', '[::1]'].includes(callback.hostname) ||
+    callback.pathname !== '/api/checkout/paystack/callback' ||
+    callback.username.length > 0 ||
+    callback.password.length > 0
+  ) {
+    throw new Error('PAYSTACK_CALLBACK_URL must be the public HTTPS backend callback endpoint in production');
+  }
+  if (config.paystackSecretKey && !config.paystackSecretKey.startsWith('sk_test_')) {
+    throw new Error('Only Paystack test keys are supported; live keys are not accepted');
+  }
 }
 
 // Validate session secret length in production AND test — dev allows placeholder for convenience

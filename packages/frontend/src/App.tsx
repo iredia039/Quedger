@@ -15,10 +15,15 @@ import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { StorefrontPage } from './pages/StorefrontPage.tsx';
 import { CheckoutFormPage } from './pages/CheckoutFormPage.tsx';
 import { PaymentPage } from './pages/PaymentPage.tsx';
+import { CookieNotice } from './components/ui/CookieNotice.tsx';
 
 export default function App() {
   return (
     <CartProvider>
+      <>
+      <a href="#main-content" className="skip-link sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-lg focus:bg-brand-700 focus:px-4 focus:py-3 focus:text-white">
+        Skip to content
+      </a>
       <Routes>
         {/* Auth routes — public, no auth required */}
         <Route path="/login" element={<LoginPage />} />
@@ -52,7 +57,7 @@ export default function App() {
               <AppLayout />
             </ProtectedRoute>
           }
-          handle={{ title: 'Store' }}
+          handle={{ title: 'Quedger' }}
         >
           <Route path="/dashboard" element={<DashboardPage />} handle={{ title: 'Dashboard' }} />
           <Route path="/products" element={<ProductsPage />} handle={{ title: 'Products' }} />
@@ -66,6 +71,8 @@ export default function App() {
         {/* Catch-all */}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      <CookieNotice />
+      </>
     </CartProvider>
   );
 }

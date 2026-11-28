@@ -6,7 +6,7 @@
 
 ## Executive Summary
 
-Day 1 implementation successfully delivers a secure foundation for the Store application. All mandatory checks from AGENTS.md have been performed and passed. The application demonstrates security-first engineering with baseline controls, accessible UI components, and a properly structured database.
+Day 1 implementation successfully delivers a secure foundation for the Quedger application. All mandatory checks from AGENTS.md have been performed and passed. The application demonstrates security-first engineering with baseline controls, accessible UI components, and a properly structured database.
 
 ## Test Results
 

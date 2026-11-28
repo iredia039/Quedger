@@ -6,7 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import type { SalesAnalytics, InventoryAnalytics, RestockRecommendations } from '@store/shared';
+import type { SalesAnalytics, InventoryAnalytics, RestockRecommendations } from '@quedger/shared';
 import { api } from '../lib/api.js';
 import { formatCurrency } from '../lib/currency.js';
 import { AiBotIcon } from '../components/ui/AiBotIcon.js';
@@ -97,24 +97,46 @@ function AnalyticsSummaryCard({ data }: { data: SalesAnalytics }) {
 }
 
 function InventorySummaryCard({ data }: { data: InventoryAnalytics }) {
+  const visibleAvailable = data.availableProducts.slice(0, 6);
   return (
-    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Inventory metrics summary">
-      <MetricChip
-        label="Total products"
-        value={data.totalProducts.toLocaleString()}
-      />
-      <MetricChip
-        label="Available"
-        value={data.availableProductsCount.toLocaleString()}
-      />
-      <MetricChip
-        label="Low stock"
-        value={data.lowStockProductsCount.toLocaleString()}
-      />
-      <MetricChip
-        label="Out of stock"
-        value={data.outOfStockProductsCount.toLocaleString()}
-      />
+    <div className="mt-3" aria-label="Inventory metrics summary">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <MetricChip
+          label="Total products"
+          value={data.totalProducts.toLocaleString()}
+        />
+        <MetricChip
+          label="Available"
+          value={data.availableProductsCount.toLocaleString()}
+        />
+        <MetricChip
+          label="Low stock"
+          value={data.lowStockProductsCount.toLocaleString()}
+        />
+        <MetricChip
+          label="Out of stock"
+          value={data.outOfStockProductsCount.toLocaleString()}
+        />
+      </div>
+      <section className="mt-3 rounded-lg border border-border bg-surface-subtle p-3 dark:border-slate-600 dark:bg-slate-700/30" aria-label="Currently available products">
+        <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">Available to sell now</h3>
+        {visibleAvailable.length > 0 ? (
+          <ul className="mt-2 space-y-1">
+            {visibleAvailable.map((product) => (
+              <li key={product.id} className="flex justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
+                <span className="truncate">{product.name}</span>
+                <span className="shrink-0">{product.stockQuantity} in stock</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">No products are currently available.</p>
+        )}
+        <p className="mt-2 text-2xs text-slate-500 dark:text-slate-400">
+          Availability is refreshed from your current stock records for each question.
+          {data.availableProductsTruncated ? ' The assistant receives the first 50 available products by name.' : ''}
+        </p>
+      </section>
     </div>
   );
 }
@@ -181,6 +203,58 @@ function Spinner({ size = 4 }: { size?: number }) {
         d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
       />
     </svg>
+  );
+}
+
+function AssistantReplyContent({ text }: { text: string }) {
+  const normalized = text;
+  const codeFence = /```([^\n`]*)\n([\s\S]*?)```/g;
+  const blocks: Array<{ type: 'text'; value: string } | { type: 'code'; language: string; value: string }> = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = codeFence.exec(normalized)) !== null) {
+    if (match.index > cursor) blocks.push({ type: 'text', value: normalized.slice(cursor, match.index) });
+    blocks.push({ type: 'code', language: match[1]!.trim(), value: match[2]! });
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < normalized.length || blocks.length === 0) {
+    blocks.push({ type: 'text', value: normalized.slice(cursor) });
+  }
+
+  return (
+    <div className="space-y-3 text-sm text-slate-800 dark:text-slate-200">
+      {blocks.map((block, index) => block.type === 'code' ? (
+        <AssistantCodeBlock key={`code-${index}`} language={block.language} value={block.value} />
+      ) : block.value ? (
+        <p key={`text-${index}`} className="whitespace-pre-wrap break-words">{formatAssistantReply(block.value)}</p>
+      ) : null)}
+    </div>
+  );
+}
+
+function AssistantCodeBlock({ language, value }: { language: string; value: string }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyState('copied');
+    } catch {
+      setCopyState('error');
+    }
+    window.setTimeout(() => setCopyState('idle'), 2200);
+  }
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-950 text-slate-100">
+      <div className="flex items-center justify-between border-b border-slate-700 px-3 py-2">
+        <span className="text-xs text-slate-400">{language || 'Code'}</span>
+        <button type="button" className="rounded px-2 py-1 text-xs text-slate-200 hover:bg-slate-800" onClick={copyCode} aria-live="polite">
+          {copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy unavailable' : 'Copy code'}
+        </button>
+      </div>
+      <pre className="max-h-96 overflow-auto p-4 text-xs leading-5"><code>{value}</code></pre>
+    </div>
   );
 }
 
@@ -692,9 +766,7 @@ function ChatBubble({ message }: { message: Message }) {
               role="article"
               aria-label="Assistant reply"
             >
-              <p className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-200">
-                {formatAssistantReply(message.content)}
-              </p>
+              <AssistantReplyContent text={message.content} />
 
               {/* Analytics summary card */}
               {message.analytics && (

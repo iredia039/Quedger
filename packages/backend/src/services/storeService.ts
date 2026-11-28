@@ -4,7 +4,7 @@
  */
 
 import { query } from '../db/pool.js';
-import type { Store } from '@store/shared';
+import type { Store } from '@quedger/shared';
 
 // ---------------------------------------------------------------------------
 // Row shape from DB (snake_case)

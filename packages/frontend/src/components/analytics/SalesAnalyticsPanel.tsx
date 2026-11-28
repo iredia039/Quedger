@@ -3,7 +3,7 @@ import type {
   SalesAnalytics,
   SalesAnalyticsPreset,
   SalesProductPerformance,
-} from '@store/shared';
+} from '@quedger/shared';
 import { api } from '../../lib/api.js';
 import { formatCurrency, formatDateOnly } from '../../lib/currency.js';
 import { EmptyState, LoadingSpinner } from '../ui/EmptyState.js';

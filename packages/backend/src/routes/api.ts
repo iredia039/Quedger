@@ -1,9 +1,9 @@
 import { Router, Request, Response, IRouter } from 'express';
 import rateLimit from 'express-rate-limit';
-import type { ApiSuccess, ApiError, PaginatedData, ProductStatus, InventoryAlerts, RestockRecommendations } from '@store/shared';
-import type { AssistantQuery, AssistantResponse } from '@store/shared';
-import { SUPPORTED_CURRENCIES, MAX_LENGTHS } from '@store/shared';
-import { isUuid, isNonEmptyString, isNonNegativeInt, isOneOf } from '@store/shared';
+import type { ApiSuccess, ApiError, PaginatedData, ProductStatus, InventoryAlerts, RestockRecommendations } from '@quedger/shared';
+import type { AssistantQuery, AssistantResponse } from '@quedger/shared';
+import { SUPPORTED_CURRENCIES, MAX_LENGTHS } from '@quedger/shared';
+import { isUuid, isNonEmptyString, isNonNegativeInt, isOneOf } from '@quedger/shared';
 import {
   requireAuth, loadUser, requireStore,
   checkStoreOwnership, denyResourceAccess,
@@ -25,9 +25,11 @@ apiRouter.use(requireAuth, loadUser, requireStore);
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+const MAX_PAGE = 10_000; // prevent deep-offset full-table scans
+
 function parsePage(raw: unknown): number {
   const n = parseInt(String(raw), 10);
-  return Number.isFinite(n) && n >= 1 ? n : 1;
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_PAGE) : 1;
 }
 function parsePageSize(raw: unknown, max = 100): number {
   const n = parseInt(String(raw), 10);
@@ -360,59 +362,10 @@ apiRouter.patch('/products/:id/archive', async (req: Request, res: Response) => 
   }
 });
 
-// Keep legacy PUT for backward compat with existing tests
-apiRouter.put('/products/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  if (!isUuid(id)) {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'Invalid product ID.' };
-    return res.status(400).json(body);
-  }
-  try {
-    const existing = await getProduct(id);
-    if (!existing) {
-      const body: ApiError = { ok: false, code: 'NOT_FOUND', message: 'Product not found.' };
-      return res.status(404).json(body);
-    }
-    if (!checkStoreOwnership(existing.storeId, req.user?.storeId)) {
-      return denyResourceAccess(res);
-    }
-    const { name, description, price_cents, currency, status, image_url, low_stock_threshold } = req.body;
-    if (description !== undefined && (typeof description !== 'string' || description.length > MAX_LENGTHS.productDescription)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: `description must be a string of at most ${MAX_LENGTHS.productDescription} characters.` };
-      return res.status(400).json(body);
-    }
-    if (image_url !== undefined && !isSafeImageUrl(image_url)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'image_url must be an HTTPS URL of at most 2048 characters.' };
-      return res.status(400).json(body);
-    }
-    if (name !== undefined && !isNonEmptyString(name, MAX_LENGTHS.productName)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: `Product name must be 1–${MAX_LENGTHS.productName} characters.` };
-      return res.status(400).json(body);
-    }
-    if (price_cents !== undefined && !isNonNegativeInt(price_cents)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'price_cents must be a non-negative integer.' };
-      return res.status(400).json(body);
-    }
-    if (currency !== undefined && !ALLOWED_CURRENCIES.includes(currency)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: `Currency must be one of: ${SUPPORTED_CURRENCIES.join(', ')}.` };
-      return res.status(400).json(body);
-    }
-    if (status !== undefined && !ALLOWED_STATUSES.includes(status)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'Status must be active, draft, or archived.' };
-      return res.status(400).json(body);
-    }
-    if (low_stock_threshold !== undefined && !isNonNegativeInt(low_stock_threshold)) {
-      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'low_stock_threshold must be a non-negative integer.' };
-      return res.status(400).json(body);
-    }
-    const updated = await updateProduct(id, { name, description, priceCents: price_cents, currency, status, imageUrl: image_url, lowStockThreshold: low_stock_threshold });
-    const body: ApiSuccess<typeof updated> = { ok: true, data: updated };
-    res.status(200).json(body);
-  } catch (err) {
-    console.error('[products] put error:', err instanceof Error ? err.message : String(err));
-    const body: ApiError = { ok: false, code: 'INTERNAL_ERROR', message: 'Failed to update product.' };
-    res.status(500).json(body);
-  }
+// PUT /products/:id — removed; use PATCH /products/:id instead
+apiRouter.put('/products/:id', (_req: Request, res: Response) => {
+  const body: ApiError = { ok: false, code: 'METHOD_NOT_ALLOWED', message: 'Use PATCH /api/products/:id to update a product.' };
+  res.status(405).set('Allow', 'GET, PATCH').json(body);
 });
 
 apiRouter.delete('/products/:id', async (req: Request, res: Response) => {
@@ -484,9 +437,15 @@ apiRouter.post('/inventory/:productId/adjust', async (req: Request, res: Respons
     const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'delta must be a non-zero integer.' };
     return res.status(400).json(body);
   }
-  if (reason !== undefined && typeof reason !== 'string') {
-    const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'reason must be a string.' };
-    return res.status(400).json(body);
+  if (reason !== undefined) {
+    if (typeof reason !== 'string') {
+      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'reason must be a string.' };
+      return res.status(400).json(body);
+    }
+    if (reason.length > 500) {
+      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'reason must be at most 500 characters.' };
+      return res.status(400).json(body);
+    }
   }
 
   const storeId = req.user!.storeId!;
@@ -565,13 +524,20 @@ apiRouter.get('/inventory/restock-recommendations', async (req: Request, res: Re
 apiRouter.get('/orders', async (req: Request, res: Response) => {
   const storeId = req.user!.storeId!;
   try {
+    const search = typeof req.query['search'] === 'string' ? req.query['search'].trim().slice(0, 100).toLowerCase() : '';
     const page = parsePage(req.query['page']);
     const pageSize = parsePageSize(req.query['pageSize']);
     const offset = (page - 1) * pageSize;
 
     const countResult = await query<{ total: string }>(
-      'SELECT COUNT(*) AS total FROM orders WHERE store_id = $1',
-      [storeId],
+      search
+        ? `SELECT COUNT(*) AS total FROM orders WHERE store_id = $1
+           AND (POSITION($2 IN LOWER(reference)) > 0
+             OR POSITION($2 IN LOWER(COALESCE(customer_name, ''))) > 0
+             OR POSITION($2 IN LOWER(COALESCE(customer_email, ''))) > 0
+             OR POSITION($2 IN LOWER(status)) > 0)`
+        : 'SELECT COUNT(*) AS total FROM orders WHERE store_id = $1',
+      search ? [storeId, search] : [storeId],
     );
     const total = parseInt(countResult.rows[0]?.total ?? '0', 10);
 
@@ -579,8 +545,12 @@ apiRouter.get('/orders', async (req: Request, res: Response) => {
       `SELECT id, store_id, reference, status, total_cents, currency,
               customer_name, customer_email, created_at, updated_at
        FROM orders WHERE store_id = $1
-       ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
-      [storeId, pageSize, offset],
+         AND ($2 = '' OR POSITION($2 IN LOWER(reference)) > 0
+           OR POSITION($2 IN LOWER(COALESCE(customer_name, ''))) > 0
+           OR POSITION($2 IN LOWER(COALESCE(customer_email, ''))) > 0
+           OR POSITION($2 IN LOWER(status)) > 0)
+       ORDER BY created_at DESC LIMIT $3 OFFSET $4`,
+      [storeId, search, pageSize, offset],
     );
 
     const body: ApiSuccess<{ items: typeof result.rows; meta: object }> = {
@@ -632,13 +602,20 @@ apiRouter.get('/orders/:id', async (req: Request, res: Response) => {
 apiRouter.get('/transactions', async (req: Request, res: Response) => {
   const storeId = req.user!.storeId!;
   try {
+    const search = typeof req.query['search'] === 'string' ? req.query['search'].trim().slice(0, 100).toLowerCase() : '';
     const page = parsePage(req.query['page']);
     const pageSize = parsePageSize(req.query['pageSize']);
     const offset = (page - 1) * pageSize;
 
     const countResult = await query<{ total: string }>(
-      'SELECT COUNT(*) AS total FROM transactions WHERE store_id = $1',
-      [storeId],
+      search
+        ? `SELECT COUNT(*) AS total FROM transactions t JOIN orders o ON o.id = t.order_id
+           WHERE t.store_id = $1
+             AND (POSITION($2 IN LOWER(o.reference)) > 0
+               OR POSITION($2 IN LOWER(t.status)) > 0
+               OR POSITION($2 IN LOWER(t.id::text)) > 0)`
+        : 'SELECT COUNT(*) AS total FROM transactions WHERE store_id = $1',
+      search ? [storeId, search] : [storeId],
     );
     const total = parseInt(countResult.rows[0]?.total ?? '0', 10);
 
@@ -649,8 +626,11 @@ apiRouter.get('/transactions', async (req: Request, res: Response) => {
        FROM transactions t
        JOIN orders o ON o.id = t.order_id
        WHERE t.store_id = $1
-       ORDER BY t.created_at DESC LIMIT $2 OFFSET $3`,
-      [storeId, pageSize, offset],
+         AND ($2 = '' OR POSITION($2 IN LOWER(o.reference)) > 0
+           OR POSITION($2 IN LOWER(t.status)) > 0
+           OR POSITION($2 IN LOWER(t.id::text)) > 0)
+       ORDER BY t.created_at DESC LIMIT $3 OFFSET $4`,
+      [storeId, search, pageSize, offset],
     );
 
     const body: ApiSuccess<{ items: typeof result.rows; meta: object }> = {

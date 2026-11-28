@@ -1,20 +1,20 @@
 {
-  "name": "store",
+  "name": "quedger",
   "version": "0.0.1",
   "private": true,
-  "description": "Store — fintech-style demo point-of-sale and merchant management platform",
+  "description": "Quedger — fintech-style demo point-of-sale and merchant management platform",
   "engines": {
     "node": ">=20",
     "pnpm": ">=10"
   },
   "scripts": {
-    "dev": "pnpm --filter @store/shared build && pnpm --parallel --filter @store/backend --filter @store/frontend dev",
-    "build": "pnpm --filter @store/shared build && pnpm --filter @store/backend --filter @store/frontend build",
+    "dev": "pnpm --filter @quedger/shared build && pnpm --parallel --filter @quedger/backend --filter @quedger/frontend dev",
+    "build": "pnpm --filter @quedger/shared build && pnpm --filter @quedger/backend --filter @quedger/frontend build",
     "start": "node packages/backend/dist/server.js",
     "test": "pnpm -r test",
     "lint": "pnpm -r lint",
-    "db:migrate": "pnpm --filter backend db:migrate",
-    "db:migrate:rollback": "pnpm --filter backend db:migrate:rollback"
+    "db:migrate": "pnpm --filter @quedger/backend db:migrate",
+    "db:migrate:rollback": "pnpm --filter @quedger/backend db:migrate:rollback"
   },
   "devDependencies": {
     "typescript": "5.8.3"

@@ -1,5 +1,5 @@
 {
-  "buildCommand": "pnpm --filter @store/shared build && pnpm --filter @store/frontend build",
+  "buildCommand": "pnpm --filter @quedger/shared build && pnpm --filter @quedger/frontend build",
   "outputDirectory": "packages/frontend/dist",
   "installCommand": "pnpm install --frozen-lockfile",
   "framework": null,
@@ -15,7 +15,10 @@
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https:; form-action 'self' https://checkout.paystack.com; upgrade-insecure-requests" }
       ]
     },
     {

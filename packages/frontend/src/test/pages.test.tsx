@@ -19,7 +19,7 @@ import { RestockRecommendationsSection } from '../components/inventory/RestockRe
 import { PaymentPage } from '../pages/PaymentPage.tsx';
 import { CheckoutFormPage } from '../pages/CheckoutFormPage.tsx';
 import { NotFoundPage } from '../pages/NotFoundPage.tsx';
-import type { SalesAnalytics, InventoryAlerts, RestockRecommendations, PaymentStatusResponse } from '@store/shared';
+import type { SalesAnalytics, InventoryAlerts, RestockRecommendations, PaymentStatusResponse } from '@quedger/shared';
 
 // Mock the api module so DashboardPage doesn't make real HTTP calls in tests
 vi.mock('../lib/api.js', () => ({
@@ -330,6 +330,10 @@ describe('AssistantPage', () => {
     const inventory = {
       totalProducts: 10,
       availableProductsCount: 7,
+      availableProducts: [
+        { id: 'available-1', name: 'In-stock Keyboard', stockQuantity: 4, lowStockThreshold: 2, status: 'active' as const, priceCents: 3000, currency: 'NGN' },
+      ],
+      availableProductsTruncated: false,
       lowStockProductsCount: 2,
       outOfStockProductsCount: 1,
       unavailableProductsCount: 3,
@@ -362,6 +366,7 @@ describe('AssistantPage', () => {
     const reply = await screen.findByRole('article', { name: 'Assistant reply' });
     expect(reply).toHaveTextContent('You have 10 products in total');
     expect(screen.getByLabelText('Inventory metrics summary')).toBeInTheDocument();
+    expect(screen.getByText('In-stock Keyboard')).toBeInTheDocument();
     expect(screen.getByText('10')).toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 /**
- * Type-safe API client for the Store backend.
+ * Type-safe API client for the Quedger backend.
  *
  * Security notes:
  *  - Never sends credentials stored in localStorage — all auth via HttpOnly cookies.
@@ -27,9 +27,22 @@ import type {
   AssistantResponse,
   InventoryAlerts,
   RestockRecommendations,
-} from '@store/shared';
+} from '@quedger/shared';
 
-const BASE_URL = import.meta.env.VITE_API_URL ?? '';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim() ?? '';
+if (import.meta.env.PROD) {
+  let apiUrl: URL;
+  try {
+    if (!configuredApiUrl) throw new Error('missing');
+    apiUrl = new URL(configuredApiUrl);
+  } catch {
+    throw new Error('VITE_API_URL must be set to the public HTTPS backend origin for production builds.');
+  }
+  if (apiUrl.protocol !== 'https:' || apiUrl.origin !== configuredApiUrl) {
+    throw new Error('VITE_API_URL must be an HTTPS origin without a path in production builds.');
+  }
+}
+const BASE_URL = configuredApiUrl.replace(/\/$/, '');
 
 // ---------------------------------------------------------------------------
 // CSRF token management — fetched from server, stored in memory only
@@ -274,20 +287,22 @@ export const api = {
   },
 
   orders: {
-    list: (params: { page?: number; pageSize?: number } = {}) => {
+    list: (params: { page?: number; pageSize?: number; search?: string } = {}) => {
       const q = new URLSearchParams();
       if (params.page) q.set('page', String(params.page));
       if (params.pageSize) q.set('pageSize', String(params.pageSize));
+      if (params.search) q.set('search', params.search);
       const qs = q.toString();
       return apiFetch<{ items: OrderRow[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }>(`/api/orders${qs ? `?${qs}` : ''}`);
     },
   },
 
   transactions: {
-    list: (params: { page?: number; pageSize?: number } = {}) => {
+    list: (params: { page?: number; pageSize?: number; search?: string } = {}) => {
       const q = new URLSearchParams();
       if (params.page) q.set('page', String(params.page));
       if (params.pageSize) q.set('pageSize', String(params.pageSize));
+      if (params.search) q.set('search', params.search);
       const qs = q.toString();
       return apiFetch<{ items: TransactionRow[]; meta: { page: number; pageSize: number; total: number; totalPages: number } }>(`/api/transactions${qs ? `?${qs}` : ''}`);
     },

@@ -107,4 +107,45 @@
   .badge-critical       { @apply badge bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300; }
   .badge-warning        { @apply badge bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300; }
   .badge-info           { @apply badge bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300; }
+
+  .faq-item {
+    @apply rounded-lg border border-border bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-900;
+  }
+
+  .faq-item summary {
+    @apply cursor-pointer text-sm font-medium text-slate-900 dark:text-slate-100;
+  }
+
+  .faq-item p {
+    @apply mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300;
+  }
+}
+
+button:not(:disabled) {
+  transition: filter 140ms ease, transform 140ms ease;
+}
+
+button:not(:disabled):hover {
+  filter: brightness(0.96);
+}
+
+.scroll-progress {
+  position: fixed;
+  z-index: 40;
+  top: 0;
+  left: 0;
+  height: 3px;
+  background: theme('colors.brand.500');
+  transition: width 100ms linear;
+  pointer-events: none;
+}
+
+@media print {
+  @page { margin: 16mm; }
+  html, body { background: #fff !important; color: #111 !important; }
+  body { min-height: auto !important; }
+  .print\:hidden, .app-topbar, aside[aria-label="Main navigation"], nav, button, [role="dialog"], .skip-link { display: none !important; }
+  #main-content { overflow: visible !important; height: auto !important; padding: 0 !important; }
+  .card, article, table { break-inside: avoid; box-shadow: none !important; }
+  a { color: inherit !important; text-decoration: underline; }
 }

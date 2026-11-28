@@ -8,7 +8,7 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { closePool } from './db/pool.js';
-import { APP_NAME, APP_VERSION } from '@store/shared';
+import { APP_NAME, APP_VERSION } from '@quedger/shared';
 
 const app = createApp();
 

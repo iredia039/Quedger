@@ -33,7 +33,7 @@ export const { doubleCsrfProtection, generateCsrfToken } = doubleCsrf({
   // req.sessionID (which changes if the session hasn't been saved yet).
   getSessionIdentifier: (req) =>
     (req.cookies as Record<string, string>)[config.sessionCookieName] ?? 'anonymous',
-  cookieName: 'store.csrf',
+  cookieName: 'quedger.csrf',
   cookieOptions: {
     httpOnly: false, // Must be readable by JavaScript to include in x-csrf-token header
     // Use SameSite=None when the frontend and backend are on different origins (e.g. Vercel + Railway).

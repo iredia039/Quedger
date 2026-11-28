@@ -29,7 +29,7 @@ import { authRouter } from './routes/auth.js';
 import { checkoutRouter, storefrontRouter, webhookRouter } from './routes/checkout.js';
 import { sessionMiddleware } from './auth/session.js';
 import { doubleCsrfProtection, generateCsrfToken } from './auth/csrf.js';
-import type { ApiError, ApiSuccess } from '@store/shared';
+import type { ApiError, ApiSuccess } from '@quedger/shared';
 
 export function createApp(): express.Application {
   const app = express();
@@ -40,6 +40,22 @@ export function createApp(): express.Application {
   if (config.env === 'production') {
     app.set('trust proxy', 1);
   }
+
+  // Production traffic must arrive over TLS. When TLS terminates at a trusted
+  // reverse proxy, Express uses the forwarded protocol from that proxy (trust
+  // proxy is deliberately limited to one hop above). Reject plain HTTP instead
+  // of redirecting state-changing requests and their bodies.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (config.env === 'production' && !req.secure) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(426).json({
+        ok: false,
+        code: 'HTTPS_REQUIRED',
+        message: 'Use HTTPS to access this service.',
+      } satisfies ApiError);
+    }
+    next();
+  });
 
   // -------------------------------------------------------------------------
   // Security headers via helmet
@@ -60,7 +76,7 @@ export function createApp(): express.Application {
           formAction: ["'self'"],
         },
       },
-      crossOriginEmbedderPolicy: false, // relaxed for dev; tighten in prod
+      crossOriginEmbedderPolicy: config.env === 'production', // only enable in prod; relaxed in dev for third-party assets
     }),
   );
 
@@ -68,6 +84,9 @@ export function createApp(): express.Application {
   // CORS — explicit allowlist, not wildcard
   // -------------------------------------------------------------------------
   const allowedOrigins = config.corsOrigin.split(',').map((o) => o.trim());
+  if (config.env === 'production' && allowedOrigins.some((origin) => new URL(origin).protocol !== 'https:')) {
+    throw new Error('CORS_ORIGIN must contain HTTPS origins in production');
+  }
   app.use(
     cors({
       origin: (origin, callback) => {
@@ -86,7 +105,7 @@ export function createApp(): express.Application {
   // Cookie parsing — MUST run before session and CSRF middleware.
   // The csrf-csrf library reads req.cookies directly; if this middleware is
   // absent, req.cookies is undefined and CSRF throws "Cannot use 'in' operator
-  // to search for 'store.csrf' in undefined".
+  // to search for 'quedger.csrf' in undefined".
   // -------------------------------------------------------------------------
   app.use(cookieParser());
 

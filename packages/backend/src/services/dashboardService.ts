@@ -9,7 +9,7 @@
  */
 
 import { query } from '../db/pool.js';
-import type { DashboardMetrics, OrderStatus } from '@store/shared';
+import type { DashboardMetrics, OrderStatus } from '@quedger/shared';
 
 interface MetricsRow {
   total_revenue_cents: string; // SUM returns text from pg

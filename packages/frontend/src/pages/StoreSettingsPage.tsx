@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../lib/api.js';
 import { LoadingSpinner } from '../components/ui/EmptyState.js';
-import type { Store } from '@store/shared';
+import type { Store } from '@quedger/shared';
 
 export function StoreSettingsPage() {
   const [store, setStore] = useState<Store | null>(null);

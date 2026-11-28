@@ -21,7 +21,7 @@ export type ApiResponse<T> = ApiSuccess<T> | ApiError;
 // ---------------------------------------------------------------------------
 
 export interface HealthCheckData {
-  status: 'ok';
+  status: 'ok' | 'degraded';
   timestamp: string;
   version: string;
   services: {

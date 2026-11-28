@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../lib/api.js';
 import { formatCurrency, formatDateTime } from '../lib/currency.js';
-import type { PaymentStatusResponse } from '@store/shared';
+import type { PaymentStatusResponse } from '@quedger/shared';
 
 const POLL_INTERVAL_MS = 3_000;
 const SLOW_POLL_MS = 15_000;
@@ -79,18 +79,18 @@ export function PaymentPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
+      <main id="main-content" className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
         <div className="text-center">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-brand-600 border-t-transparent mb-4" />
           <p className="text-sm text-slate-500 dark:text-slate-400">Loading payment details…</p>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (error && !paymentStatus) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center p-4">
+      <main id="main-content" className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center p-4">
         <div className="rounded-xl border border-border dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm p-8 max-w-md w-full text-center">
           <ErrorIcon className="mx-auto h-12 w-12 text-red-400 mb-4" />
           <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">Payment not found</h1>
@@ -99,7 +99,7 @@ export function PaymentPage() {
             Go home
           </Link>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -114,14 +114,14 @@ export function PaymentPage() {
           </div>
           <div>
             {paymentStatus && (
-              <p className="text-xs text-slate-500 dark:text-slate-400">{paymentStatus.storeName}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Merchant: {paymentStatus.storeName}</p>
             )}
             <h1 className="text-base font-bold text-slate-900 dark:text-slate-100">Payment</h1>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-lg px-4 py-8 space-y-6">
+      <main id="main-content" className="mx-auto max-w-lg px-4 py-8 space-y-6">
         <div className="rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 flex gap-3 items-start">
           <AlertIcon className="h-5 w-5 flex-shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
           <p className="text-xs text-amber-800 dark:text-amber-300">
@@ -134,9 +134,14 @@ export function PaymentPage() {
         {paymentStatus && (
           <>
             <div className="rounded-xl border border-border dark:border-slate-700 bg-white dark:bg-slate-800 shadow-sm p-6 text-center">
-              <p className="text-sm text-slate-500 dark:text-slate-400">Amount to pay</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Confirm merchant and amount</p>
+              <p className="mt-2 text-sm font-medium text-slate-700 dark:text-slate-300">{paymentStatus.storeName}</p>
+              <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Exact amount due</p>
               <p className="text-4xl font-bold text-slate-900 dark:text-slate-100 mt-1">
                 {formatCurrency(paymentStatus.amountCents, paymentStatus.currency)}
+              </p>
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                Merchant and amount are from the Store payment record. Verify both before paying.
               </p>
               <p className="mt-2 font-mono text-xs text-slate-400 dark:text-slate-500">
                 Ref: {paymentStatus.orderReference}

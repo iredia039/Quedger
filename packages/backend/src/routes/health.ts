@@ -8,8 +8,8 @@
 
 import { Router, Request, Response, IRouter } from 'express';
 import { checkDatabaseHealth } from '../db/pool.js';
-import { APP_VERSION } from '@store/shared';
-import type { ApiSuccess, HealthCheckData } from '@store/shared';
+import { APP_VERSION } from '@quedger/shared';
+import type { ApiSuccess, HealthCheckData } from '@quedger/shared';
 
 export const healthRouter: IRouter = Router();
 
@@ -17,7 +17,7 @@ healthRouter.get('/', async (_req: Request, res: Response) => {
   const dbStatus = await checkDatabaseHealth();
 
   const data: HealthCheckData = {
-    status: 'ok',
+    status: dbStatus === 'ok' ? 'ok' : 'degraded',
     timestamp: new Date().toISOString(),
     version: APP_VERSION,
     services: {
@@ -27,7 +27,7 @@ healthRouter.get('/', async (_req: Request, res: Response) => {
 
   const body: ApiSuccess<HealthCheckData> = { ok: true, data };
 
-  // Return 200 even if database is degraded — the caller can inspect services
-  // A 5xx here would cause load-balancers to stop sending traffic prematurely
-  res.status(200).json(body);
+  // This is the deployment readiness check: report database failure as a 503
+  // so the platform does not route application traffic to an unusable instance.
+  res.status(dbStatus === 'ok' ? 200 : 503).json(body);
 });

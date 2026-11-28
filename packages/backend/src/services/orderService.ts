@@ -18,8 +18,8 @@
 
 import crypto from 'node:crypto';
 import { getClient } from '../db/pool.js';
-import { PAYMENT_EXPIRY_MINUTES } from '@store/shared';
-import type { CheckoutRequest, CheckoutResponse } from '@store/shared';
+import { PAYMENT_EXPIRY_MINUTES } from '@quedger/shared';
+import type { CheckoutRequest, CheckoutResponse } from '@quedger/shared';
 
 // ---------------------------------------------------------------------------
 // Row shapes
@@ -383,12 +383,12 @@ export async function createOrderFromCart(
 
 export async function getStoreBySlug(
   slug: string,
-): Promise<{ id: string; name: string; slug: string; description: string | null; defaultCurrency: string } | null> {
+): Promise<{ id: string; name: string; slug: string; description: string | null; contactEmail: string | null; defaultCurrency: string } | null> {
   const { query } = await import('../db/pool.js');
   const result = await query<{
-    id: string; name: string; slug: string; description: string | null; default_currency: string;
+    id: string; name: string; slug: string; description: string | null; contact_email: string | null; default_currency: string;
   }>(
-    'SELECT id, name, slug, description, default_currency FROM stores WHERE slug = $1',
+    'SELECT id, name, slug, description, contact_email, default_currency FROM stores WHERE slug = $1',
     [slug],
   );
   if (!result.rows[0]) return null;
@@ -398,6 +398,7 @@ export async function getStoreBySlug(
     name: row.name,
     slug: row.slug,
     description: row.description,
+    contactEmail: row.contact_email,
     defaultCurrency: row.default_currency,
   };
 }

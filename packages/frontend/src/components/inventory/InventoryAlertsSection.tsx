@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { InventoryAlert, InventoryAlerts } from '@store/shared';
+import type { InventoryAlert, InventoryAlerts } from '@quedger/shared';
 import { api } from '../../lib/api.js';
 import { EmptyState, LoadingSpinner } from '../ui/EmptyState.js';
 

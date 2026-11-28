@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth.tsx';
-import { APP_NAME } from '@store/shared';
+import { APP_NAME } from '@quedger/shared';
 import { PasswordInput } from '../components/ui/PasswordInput.tsx';
 import { ThemeToggle } from '../components/ui/ThemeToggle.tsx';
 
@@ -40,7 +40,7 @@ export function RegisterPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-surface-subtle dark:bg-slate-900 px-4 py-8">
+    <main id="main-content" className="flex min-h-screen items-center justify-center bg-surface-subtle dark:bg-slate-900 px-4 py-8">
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
@@ -136,6 +136,6 @@ export function RegisterPage() {
         </div>
 
       </div>
-    </div>
+    </main>
   );
 }

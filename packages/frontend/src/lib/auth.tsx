@@ -9,7 +9,7 @@
 
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { api, resetCsrfToken } from './api.js';
-import type { AuthUser } from '@store/shared';
+import type { AuthUser } from '@quedger/shared';
 
 interface AuthContextValue {
   user: AuthUser | null;

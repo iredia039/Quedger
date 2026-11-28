@@ -1,11 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { StatusBadge } from '../components/ui/StatusBadge.js';
 import { Pagination } from '../components/ui/Pagination.js';
 import { Modal } from '../components/ui/Modal.js';
 import { EmptyState, LoadingSpinner } from '../components/ui/EmptyState.js';
-import type { Product } from '@store/shared';
+import { formatDate } from '../lib/currency.js';
+import type { Product } from '@quedger/shared';
 
 function formatCurrency(cents: number, currency = 'NGN') {
   return new Intl.NumberFormat('en-NG', { style: 'currency', currency }).format(cents / 100);
@@ -51,12 +53,14 @@ function productToForm(p: Product): ProductFormData {
 }
 
 export function ProductsPage() {
+  const [searchParams] = useSearchParams();
+  const routeSearch = searchParams.get('search') ?? '';
   const [products, setProducts] = useState<Product[]>([]);
   const [meta, setMeta] = useState({ page: 1, pageSize: 20, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(routeSearch);
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
 
@@ -89,6 +93,7 @@ export function ProductsPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { setPage(1); }, [search, statusFilter]);
+  useEffect(() => { setSearch(routeSearch); }, [routeSearch]);
 
   function openCreate() {
     setEditingProduct(null);
@@ -239,6 +244,7 @@ export function ProductsPage() {
                   <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</th>
                   <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Price</th>
                   <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Stock</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Last updated</th>
                   <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Actions</th>
                 </tr>
               </thead>
@@ -258,6 +264,9 @@ export function ProductsPage() {
                           {p.stockQuantity}
                         </span>
                         {isLow && <span className="ml-1 text-xs text-amber-600 dark:text-amber-400">low</span>}
+                      </td>
+                      <td className="px-6 py-3 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400">
+                        <time dateTime={p.updatedAt}>{formatDate(p.updatedAt)}</time>
                       </td>
                       <td className="px-6 py-3 text-right">
                         <div className="flex items-center justify-end gap-2">

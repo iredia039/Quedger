@@ -152,10 +152,10 @@ export async function initializePaystackPayment(
     throw new Error('Paystack is not configured. Set PAYSTACK_SECRET_KEY in environment.');
   }
 
-  // Use our internal payment token as the Paystack reference.
-  // This allows us to look up the transaction when the webhook arrives.
-  // The reference must be unique per initialization attempt.
-  const paystackReference = `store_${paymentToken.substring(0, 32)}`;
+  // Use a fresh random opaque reference for each Paystack initialization.
+  // We bind this reference back to our transaction via the metadata.payment_token field.
+  // A random reference avoids leaking any portion of the internal payment token.
+  const paystackReference = `quedger_${crypto.randomBytes(16).toString('hex')}`;
 
   const result = await paystackRequest<{
     authorization_url: string;
@@ -178,6 +178,14 @@ export async function initializePaystackPayment(
 
   if (!result.ok) {
     throw new Error(result.error);
+  }
+
+  // Validate the returned reference matches what we submitted.
+  // If Paystack transforms or truncates it, our webhook lookup will break.
+  if (result.data.reference !== paystackReference) {
+    throw new Error(
+      `Paystack returned a different reference than submitted. Submitted: ${paystackReference}, received: ${result.data.reference}`,
+    );
   }
 
   return {
@@ -364,7 +372,7 @@ export async function processPaystackWebhook(event: PaystackWebhookEvent): Promi
       [txn.order_id],
     );
 
-    // Decrement stock for each order item
+    // Decrement stock for each order item — single bulk query instead of N+1 loop.
     const orderItems = await client.query<{
       product_id: string; quantity: number;
     }>(
@@ -372,36 +380,50 @@ export async function processPaystackWebhook(event: PaystackWebhookEvent): Promi
       [txn.order_id],
     );
 
-    for (const item of orderItems.rows) {
-      if (!item.product_id) continue; // product was deleted; skip stock decrement
+    if (orderItems.rows.length > 0) {
+      // Collect only items with a live product reference
+      const itemsWithProduct = orderItems.rows.filter((i) => i.product_id);
 
-      const stockResult = await client.query<{ stock_quantity: number }>(
-        'SELECT stock_quantity FROM products WHERE id = $1 FOR UPDATE',
-        [item.product_id],
-      );
-
-      if (stockResult.rows.length === 0) continue;
-
-      const currentStock = stockResult.rows[0]!.stock_quantity;
-      const newStock = currentStock - item.quantity;
-
-      if (newStock < 0) {
-        // Stock inconsistency — payment confirmed but stock insufficient.
-        // This can happen due to the no-reservation policy (Day 5 limitation).
-        // Log for manual reconciliation; set stock to 0 rather than going negative.
-        console.warn('[webhook] stock inconsistency for product:', item.product_id, {
-          currentStock,
-          orderedQuantity: item.quantity,
-        });
-        await client.query(
-          'UPDATE products SET stock_quantity = 0, updated_at = NOW() WHERE id = $1',
-          [item.product_id],
+      if (itemsWithProduct.length > 0) {
+        // Lock all affected products in a single query (sorted for consistent lock order)
+        const productIds = [...new Set(itemsWithProduct.map((i) => i.product_id))].sort();
+        const lockedResult = await client.query<{ id: string; stock_quantity: number }>(
+          `SELECT id, stock_quantity FROM products WHERE id = ANY($1::uuid[]) FOR UPDATE`,
+          [productIds],
         );
-      } else {
-        await client.query(
-          'UPDATE products SET stock_quantity = $1, updated_at = NOW() WHERE id = $2',
-          [newStock, item.product_id],
+
+        const stockByProduct = new Map<string, number>(
+          lockedResult.rows.map((r) => [r.id, r.stock_quantity]),
         );
+
+        // Aggregate ordered quantities per product (handles duplicate items in cart)
+        const deltaByProduct = new Map<string, number>();
+        for (const item of itemsWithProduct) {
+          deltaByProduct.set(
+            item.product_id,
+            (deltaByProduct.get(item.product_id) ?? 0) + item.quantity,
+          );
+        }
+
+        for (const [productId, ordered] of deltaByProduct) {
+          const current = stockByProduct.get(productId);
+          if (current === undefined) continue; // product deleted after order was placed
+
+          const newStock = current - ordered;
+          if (newStock < 0) {
+            // Stock inconsistency — payment confirmed but stock insufficient.
+            // This can happen due to the no-reservation policy (documented limitation).
+            // Log for manual reconciliation; clamp to 0 rather than go negative.
+            console.warn('[webhook] stock inconsistency for product:', productId, {
+              currentStock: current,
+              orderedQuantity: ordered,
+            });
+          }
+          await client.query(
+            'UPDATE products SET stock_quantity = $1, updated_at = NOW() WHERE id = $2',
+            [Math.max(0, newStock), productId],
+          );
+        }
       }
     }
 

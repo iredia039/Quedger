@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, type OrderRow } from '../lib/api.js';
 import { StatusBadge } from '../components/ui/StatusBadge.js';
 import { Pagination } from '../components/ui/Pagination.js';
@@ -6,6 +7,9 @@ import { EmptyState, LoadingSpinner } from '../components/ui/EmptyState.js';
 import { formatCurrency, formatDateTime } from '../lib/currency.js';
 
 export function OrdersPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const committedSearch = searchParams.get('search') ?? '';
+  const [search, setSearch] = useState(committedSearch);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [meta, setMeta] = useState({ page: 1, pageSize: 20, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
@@ -15,7 +19,7 @@ export function OrdersPage() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const res = await api.orders.list({ page, pageSize: 20 });
+    const res = await api.orders.list({ page, pageSize: 20, search: committedSearch || undefined });
     if (res.ok) {
       setOrders(res.data.items);
       setMeta(res.data.meta);
@@ -23,9 +27,16 @@ export function OrdersPage() {
       setError(res.message);
     }
     setLoading(false);
-  }, [page]);
+  }, [page, committedSearch]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setSearch(committedSearch); setPage(1); }, [committedSearch]);
+
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = search.trim();
+    setSearchParams(value ? { search: value } : {});
+  }
 
   return (
     <div className="space-y-6">
@@ -35,6 +46,12 @@ export function OrdersPage() {
           Customer orders for your store. Order status and payment status are tracked separately.
         </p>
       </div>
+
+      <form className="flex flex-col gap-2 sm:flex-row sm:max-w-xl" onSubmit={submitSearch} role="search">
+        <label className="sr-only" htmlFor="orders-search">Search orders</label>
+        <input id="orders-search" className="input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search reference, customer, or status…" maxLength={100} />
+        <button className="btn-secondary" type="submit">Search orders</button>
+      </form>
 
       {error && (
         <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 px-4 py-3 text-sm text-red-700 dark:text-red-300" role="alert">
@@ -46,8 +63,8 @@ export function OrdersPage() {
 
       {!loading && orders.length === 0 && (
         <EmptyState
-          title="No orders yet"
-          description="Customer orders will appear here. Orders are created when a customer completes a QR checkout payment."
+          title={committedSearch ? 'No matching orders' : 'No orders yet'}
+          description={committedSearch ? `No orders matched “${committedSearch}”. Try another search.` : 'Customer orders will appear here. Orders are created when a customer completes a QR checkout payment.'}
           icon={
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="h-10 w-10 text-slate-300 dark:text-slate-600">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />

@@ -32,7 +32,7 @@ import type {
   SalesAnalyticsRange,
   SalesDailyPoint,
   SalesProductPerformance,
-} from '@store/shared';
+} from '@quedger/shared';
 
 export const ANALYTICS_PRESETS = ['today', '7d', '30d'] as const;
 export const MAX_ANALYTICS_RANGE_DAYS = 366;

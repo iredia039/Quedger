@@ -27,7 +27,7 @@ import { config } from '../config.js';
 import { getInventoryAnalytics } from '../services/inventoryService.js';
 import { queryAssistant } from '../services/aiService.js';
 import type { Express } from 'express';
-import type { SalesAnalytics } from '@store/shared';
+import type { SalesAnalytics } from '@quedger/shared';
 
 const app: Express = createApp() as unknown as Express;
 
@@ -177,6 +177,8 @@ describe('getInventoryAnalytics — deterministic status calculations', () => {
     // Available products = products where status = 'active' AND stock > 0
     // (Wireless Mouse [25] + Mechanical Keyboard [3] = 2)
     expect(inv.availableProductsCount).toBe(2);
+    expect(inv.availableProducts.map((product) => product.name)).toEqual(['Mechanical Keyboard', 'Wireless Mouse']);
+    expect(inv.availableProductsTruncated).toBe(false);
 
     // Low-stock products = products where stock > 0 AND stock <= threshold
     // (Mechanical Keyboard [3 <= 5] = 1, Legacy Mousepad is archived)
@@ -417,6 +419,10 @@ describe('queryAssistant() with product and inventory intelligence', () => {
       const inventory = {
         totalProducts: 10,
         availableProductsCount: 8,
+        availableProducts: [
+          { id: 'available-1', name: 'In-stock Keyboard', stockQuantity: 4, lowStockThreshold: 2, status: 'active' as const, priceCents: 3000, currency: 'NGN' },
+        ],
+        availableProductsTruncated: false,
         lowStockProductsCount: 2,
         outOfStockProductsCount: 1,
         unavailableProductsCount: 2,
@@ -469,6 +475,8 @@ describe('queryAssistant() with product and inventory intelligence', () => {
       expect(userMessage).toContain('Which products are running low on stock?');
       expect(userMessage).toContain('Low Stock Cable');
       expect(userMessage).toContain('totalProducts');
+      expect(userMessage).toContain('In-stock Keyboard');
+      expect(userMessage).toContain('availableProductsTruncated');
       expect(userMessage).not.toContain('store-id-not-sent');
     } finally {
       Object.defineProperty(config, 'aiApiKey', { value: null, configurable: true });
@@ -499,6 +507,8 @@ describe('queryAssistant() with product and inventory intelligence', () => {
       const inventory = {
         totalProducts: 5,
         availableProductsCount: 5,
+        availableProducts: [],
+        availableProductsTruncated: false,
         lowStockProductsCount: 0,
         outOfStockProductsCount: 0,
         unavailableProductsCount: 0,
@@ -595,6 +605,11 @@ describe('queryAssistant() with product and inventory intelligence', () => {
     expect(res.body.data.inventory).toBeDefined();
     expect(res.body.data.inventory.totalProducts).toBe(2);
     expect(res.body.data.inventory.availableProductsCount).toBe(2);
+    expect(res.body.data.inventory.availableProducts.map((product: { name: string }) => product.name)).toEqual([
+      'Sample Active Item',
+      'Sample Low Stock Item',
+    ]);
+    expect(res.body.data.inventory.availableProductsTruncated).toBe(false);
     expect(res.body.data.inventory.lowStockProductsCount).toBe(1);
     expect(res.body.data.analytics).toBeDefined();
   });

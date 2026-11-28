@@ -2,10 +2,10 @@
 // Application-wide constants shared between frontend and backend.
 // ---------------------------------------------------------------------------
 
-export const APP_NAME = 'Store' as const;
+export const APP_NAME = 'Quedger' as const;
 export const APP_VERSION = '0.0.1' as const;
 
-/** Supported currency codes. NGN is the default for Store. */
+/** Supported currency codes. NGN is the default for Quedger. */
 export const SUPPORTED_CURRENCIES = ['GBP', 'USD', 'EUR', 'NGN'] as const;
 export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
 
