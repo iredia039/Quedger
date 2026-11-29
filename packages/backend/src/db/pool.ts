@@ -23,7 +23,8 @@ export function getPool(): pg.Pool {
       ssl: config.db.ssl ? { rejectUnauthorized: true } : false,
       // Abort idle clients after 30 s to avoid connection exhaustion
       idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 5_000,
+      // Allow enough headroom for Neon Free-plan scale-to-zero wake-up without hanging indefinitely
+      connectionTimeoutMillis: 10_000,
     });
 
     _pool.on('error', (err) => {

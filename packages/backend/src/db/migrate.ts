@@ -25,12 +25,37 @@ import { config } from '../config.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 
+function getMigrationConnectionString(): string {
+  const connectionString = config.db.migrationUrl;
+  if (!connectionString) {
+    throw new Error(
+      'Missing MIGRATION_DATABASE_URL or DATABASE_URL_UNPOOLED: db:migrate requires a direct connection string and never falls back to DATABASE_URL.',
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    throw new Error('Migration connection string must be a valid PostgreSQL connection URL.');
+  }
+
+  if (/-pooler(\.|$)/.test(parsed.hostname)) {
+    throw new Error(
+      'Migration connection string must be an unpooled (direct) URL, not a Neon -pooler endpoint.',
+    );
+  }
+
+  return connectionString;
+}
+
 // Use a direct pool for migrations (may need elevated permissions)
 function getMigrationPool(): pg.Pool {
   return new pg.Pool({
-    connectionString: config.db.migrationUrl ?? config.db.url,
+    connectionString: getMigrationConnectionString(),
     ssl: config.db.ssl ? { rejectUnauthorized: true } : false,
     max: 1,
+    connectionTimeoutMillis: 10_000,
   });
 }
 

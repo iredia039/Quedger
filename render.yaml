@@ -6,8 +6,7 @@ services:
     runtime: node
     region: frankfurt
     buildCommand: corepack enable && corepack prepare pnpm@10 --activate && pnpm install --frozen-lockfile && pnpm --filter @quedger/shared build && pnpm --filter @quedger/backend build
-    preDeployCommand: pnpm db:migrate
-    startCommand: node packages/backend/dist/server.js
+    startCommand: pnpm db:migrate && node packages/backend/dist/server.js
     healthCheckPath: /health
     maxShutdownDelaySeconds: 30
     envVars:

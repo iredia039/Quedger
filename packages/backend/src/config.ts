@@ -48,7 +48,7 @@ export const config = {
     url: required('DATABASE_URL'),
     // Optional elevated connection used only by the explicit migration command.
     // Keep it unset in the web service unless migrations run as a release step.
-    migrationUrl: process.env['MIGRATION_DATABASE_URL'] || process.env['DATABASE_URL_UNPOOLED'] || null,
+    migrationUrl: process.env['MIGRATION_DATABASE_URL']?.trim() || process.env['DATABASE_URL_UNPOOLED']?.trim() || null,
     poolMax: optionalInt('DB_POOL_MAX', 10),
     ssl: optionalBool('DB_SSL', false),
   },
