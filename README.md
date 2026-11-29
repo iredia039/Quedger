@@ -4,7 +4,7 @@ A fintech-style demonstration merchant management and point-of-sale platform. Qu
 
 > **Demo disclaimer:** All payments use Paystack sandbox/test mode. Quedger does not process real money, transfer real funds, or connect to a live payment provider. It is not certified or ready for production financial use without a separate security review, production Paystack configuration, and regulatory assessment.
 
-Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). The checked-in Vercel and Render manifests are templates for a sandbox/demo deployment; they do not make Quedger production-ready.
+Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). Vercel supports a two-service, same-domain frontend/API deployment; Render remains an alternative backend host. These manifests prepare sandbox hosting and do not make Quedger production-ready.
 
 ---
 
@@ -452,10 +452,10 @@ pnpm dev
 | `NODE_ENV` | — | `development` / `test` / `production` |
 | `PORT` | — | Backend port (default: `3001`) |
 | `CORS_ORIGIN` | — | Allowed frontend origin (default: `http://localhost:5173`) |
-| `CROSS_ORIGIN_COOKIES` | — | Set true for the separate HTTPS frontend/API deployment; enables Secure, SameSite=None cookies |
+| `CROSS_ORIGIN_COOKIES` | — | Set true for separate HTTPS frontend/API origins; leave false for the same-origin Vercel multi-service deployment |
 | `DB_SSL` | — | `true` to require TLS (required in production) |
 | `DB_POOL_MAX` | — | Maximum PostgreSQL connections per backend instance (default: `10`) |
-| `VITE_API_URL` | Production build | Public HTTPS backend origin embedded in the frontend bundle; never put secrets in `VITE_` variables |
+| `VITE_API_URL` | Frontend build | Optional public HTTPS API origin for separate frontend/backend hosts; omit it for same-origin Vercel Services so the app uses `/api` and `/health` rewrites. Never put secrets in `VITE_` variables. |
 | `SESSION_COOKIE_NAME` | — | Cookie name (default: `quedger.sid`) |
 | `SESSION_MAX_AGE` | — | Session lifetime in seconds (default: `86400`) |
 | `LOG_LEVEL` | — | `trace` / `debug` / `info` / `warn` / `error` |
@@ -665,7 +665,7 @@ pnpm test                    # All workspaces
 pnpm --filter @quedger/backend test   # Backend only, run serially (database-backed suites)
 pnpm --filter @quedger/frontend test  # Frontend only
 pnpm lint                    # Requires ESLint; it is not currently installed in the workspace
-VITE_API_URL=https://api.example.com pnpm build # Production build needs the public backend origin
+VITE_API_URL=https://api.example.com pnpm build # Set only when the frontend and API use separate origins
 ```
 
 ### Historical Day 9 test snapshot

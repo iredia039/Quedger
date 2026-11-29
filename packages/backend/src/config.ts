@@ -55,6 +55,9 @@ export const config = {
 
   // CORS — only the listed origin(s) are allowed
   corsOrigin: optional('CORS_ORIGIN', 'http://localhost:5173'),
+  // Vercel injects the current deployment hostname at runtime. Allowing this
+  // exact origin supports same-domain service rewrites in preview deployments.
+  vercelUrl: process.env['VERCEL_URL'] ?? null,
 
   // Set to true when the frontend and backend are on different origins.
   // Switches session and CSRF cookies to SameSite=None; Secure so browsers send them cross-origin.
@@ -138,10 +141,6 @@ if (config.env === 'production') {
   if (!config.db.ssl) {
     throw new Error('DB_SSL=true is required for production database connections');
   }
-  if (!config.crossOrigin) {
-    throw new Error('CROSS_ORIGIN_COOKIES=true is required when the frontend and API use separate origins');
-  }
-
   for (const origin of config.corsOrigin.split(',').map((value) => value.trim())) {
     let parsedOrigin: URL;
     try {
@@ -155,6 +154,18 @@ if (config.env === 'production') {
       ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsedOrigin.hostname)
     ) {
       throw new Error('CORS_ORIGIN must contain HTTPS origins without paths or localhost in production');
+    }
+  }
+
+  if (config.vercelUrl) {
+    let deploymentOrigin: URL;
+    try {
+      deploymentOrigin = new URL(`https://${config.vercelUrl}`);
+    } catch {
+      throw new Error('VERCEL_URL must be a valid deployment hostname');
+    }
+    if (deploymentOrigin.hostname !== config.vercelUrl || deploymentOrigin.protocol !== 'https:') {
+      throw new Error('VERCEL_URL must be a hostname without a scheme or path');
     }
   }
 

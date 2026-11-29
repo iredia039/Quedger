@@ -30,13 +30,15 @@ import type {
 } from '@quedger/shared';
 
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim() ?? '';
-if (import.meta.env.PROD) {
+// A Vercel multi-service deployment routes /api and /health on the same
+// origin as the static frontend. Leave VITE_API_URL unset there so browser
+// requests use those public rewrites. Other hosts may still set an API origin.
+if (import.meta.env.PROD && configuredApiUrl) {
   let apiUrl: URL;
   try {
-    if (!configuredApiUrl) throw new Error('missing');
     apiUrl = new URL(configuredApiUrl);
   } catch {
-    throw new Error('VITE_API_URL must be set to the public HTTPS backend origin for production builds.');
+    throw new Error('VITE_API_URL, when set, must be an absolute HTTPS backend origin.');
   }
   if (apiUrl.protocol !== 'https:' || apiUrl.origin !== configuredApiUrl) {
     throw new Error('VITE_API_URL must be an HTTPS origin without a path in production builds.');

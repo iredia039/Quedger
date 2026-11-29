@@ -92,6 +92,7 @@ export function createApp(): express.Application {
   // CORS — explicit allowlist, not wildcard
   // -------------------------------------------------------------------------
   const allowedOrigins = config.corsOrigin.split(',').map((o) => o.trim());
+  if (config.vercelUrl) allowedOrigins.push(`https://${config.vercelUrl}`);
   if (config.env === 'production' && allowedOrigins.some((origin) => new URL(origin).protocol !== 'https:')) {
     throw new Error('CORS_ORIGIN must contain HTTPS origins in production');
   }
