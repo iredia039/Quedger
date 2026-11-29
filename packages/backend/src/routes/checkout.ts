@@ -30,6 +30,7 @@ import {
   verifyPaystackWebhookSignature,
   processPaystackWebhook,
   isPaystackConfigured,
+  isPaystackSubaccountReady,
   type PaystackWebhookEvent,
 } from '../services/paystackService.js';
 import { isValidAmountKobos } from '../utils/currency.js';
@@ -135,12 +136,17 @@ checkoutRouter.post(
         expires_at: string | null;
         paystack_reference: string | null;
         paystack_authorization_url: string | null;
+        initialized_subaccount_code: string | null;
+        paystack_subaccount_code: string | null;
       }>(
         `SELECT t.id, t.order_id, o.status AS order_status, t.status,
                 t.amount_cents, t.currency, t.expires_at,
-                t.paystack_reference, t.paystack_authorization_url
+                t.paystack_reference, t.paystack_authorization_url,
+                t.paystack_subaccount_code AS initialized_subaccount_code,
+                COALESCE(t.paystack_subaccount_code, s.paystack_subaccount_code) AS paystack_subaccount_code
          FROM transactions t
          JOIN orders o ON o.id = t.order_id
+         JOIN stores s ON s.id = t.store_id
          WHERE t.payment_token = $1`,
         [paymentToken],
       );
@@ -174,8 +180,38 @@ checkoutRouter.post(
         return res.status(410).json(body);
       }
 
+      if (config.paystackSubaccountsRequired) {
+        if (!txn.paystack_subaccount_code) {
+          const body: ApiError = { ok: false, code: 'PAYOUT_ACCOUNT_NOT_CONFIGURED', message: 'This store is not ready to accept payments.' };
+          return res.status(409).json(body);
+        }
+        if (txn.currency !== 'NGN') {
+          const body: ApiError = { ok: false, code: 'PAYOUT_CURRENCY_UNSUPPORTED', message: 'Merchant settlement is currently available for NGN payments only.' };
+          return res.status(422).json(body);
+        }
+        if (!isPaystackConfigured()) {
+          const body: ApiError = { ok: false, code: 'PAYMENT_PROVIDER_NOT_CONFIGURED', message: 'Paystack is not configured.' };
+          return res.status(503).json(body);
+        }
+        if (!(await isPaystackSubaccountReady(txn.paystack_subaccount_code))) {
+          const body: ApiError = { ok: false, code: 'PAYOUT_ACCOUNT_PENDING', message: 'This store’s payout account is awaiting Paystack verification.' };
+          return res.status(409).json(body);
+        }
+      }
+
       // If already initialized, return existing auth URL
       if (txn.paystack_authorization_url && txn.paystack_reference) {
+        if (
+          config.paystackSubaccountsRequired &&
+          txn.initialized_subaccount_code !== txn.paystack_subaccount_code
+        ) {
+          const body: ApiError = {
+            ok: false,
+            code: 'PAYOUT_ACCOUNT_CHANGED',
+            message: 'This payment was initialized for a different payout account. Create a new payment request.',
+          };
+          return res.status(409).json(body);
+        }
         const body: ApiSuccess<{ authorizationUrl: string; reference: string }> = {
           ok: true,
           data: { authorizationUrl: txn.paystack_authorization_url, reference: txn.paystack_reference },
@@ -202,7 +238,15 @@ checkoutRouter.post(
         'SELECT customer_email FROM orders WHERE id = $1',
         [txn.order_id],
       );
-      const customerEmail = orderResult.rows[0]?.customer_email ?? 'noreply@quedger-demo.example.com';
+      const customerEmail = orderResult.rows[0]?.customer_email;
+      if (!customerEmail) {
+        const body: ApiError = {
+          ok: false,
+          code: 'CUSTOMER_EMAIL_REQUIRED',
+          message: 'A customer email is required to start this payment.',
+        };
+        return res.status(422).json(body);
+      }
 
       const paystackResult = await initializePaystackPayment(
         paymentToken,
@@ -210,6 +254,7 @@ checkoutRouter.post(
         txn.currency,
         customerEmail,
         config.paystackCallbackUrl,
+        txn.paystack_subaccount_code,
       );
 
       // Atomically re-verify expiry and store the Paystack reference.
@@ -243,9 +288,10 @@ checkoutRouter.post(
         await client.query(
           `UPDATE transactions
            SET paystack_reference = $1, paystack_authorization_url = $2,
+               paystack_subaccount_code = $4,
                status = 'awaiting_payment', updated_at = NOW()
            WHERE id = $3`,
-          [paystackResult.reference, paystackResult.authorizationUrl, txn.id],
+          [paystackResult.reference, paystackResult.authorizationUrl, txn.id, txn.paystack_subaccount_code],
         );
         await client.query('COMMIT');
         storedOk = true;
@@ -512,7 +558,10 @@ storefrontRouter.get('/:storeSlug/products', async (req: Request, res: Response)
 // This endpoint does NOT use CSRF protection (external provider).
 // ---------------------------------------------------------------------------
 webhookRouter.post('/paystack', async (req: Request, res: Response) => {
-  const signature = req.headers['x-paystack-signature'];
+  const currentSignature = req.headers['paystack-signature'];
+  const legacySignature = req.headers['x-paystack-signature'];
+  const signature = currentSignature ?? legacySignature;
+  const signatureFormat = currentSignature !== undefined ? 'current' : 'legacy';
 
   if (typeof signature !== 'string' || signature.length === 0) {
     console.warn('[webhook] missing Paystack signature header');
@@ -528,7 +577,7 @@ webhookRouter.post('/paystack', async (req: Request, res: Response) => {
   }
 
   // Verify signature
-  const isValid = verifyPaystackWebhookSignature(rawBody, signature);
+  const isValid = verifyPaystackWebhookSignature(rawBody, signature, signatureFormat);
   if (!isValid) {
     console.warn('[webhook] invalid Paystack signature — request rejected');
     return res.status(401).json({ ok: false });

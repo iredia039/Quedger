@@ -5,6 +5,13 @@ import { getClient, query } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { loadUser, optionalLoadUser } from '../auth/middleware.js';
 import { config } from '../config.js';
+import {
+  createPaystackSubaccount,
+  deactivatePaystackSubaccount,
+  isPaystackConfigured,
+  listPaystackBanks,
+  resolvePaystackBankAccount,
+} from '../services/paystackService.js';
 import type { ApiSuccess, ApiError, AuthUser, AuthSession, AuthMeResponse } from '@quedger/shared';
 import { isValidEmail, isNonEmptyString } from '@quedger/shared';
 
@@ -37,6 +44,10 @@ const PASSWORD_MAX = 128;
 const STORE_NAME_MIN = 1;
 const STORE_NAME_MAX = 120;
 const STORE_SLUG_MAX = 80;
+
+function normalizeAccountName(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLocaleUpperCase('en-NG');
+}
 
 /**
  * Generate a URL-safe slug from a store name.
@@ -74,15 +85,34 @@ function regenerateSession(req: Request, userId: string): Promise<void> {
 // POST /api/auth/register
 // ---------------------------------------------------------------------------
 
+authRouter.get('/payout-setup', authLimiter, async (_req: Request, res: Response) => {
+  if (!config.paystackSubaccountsRequired) {
+    return res.status(200).json({ ok: true, data: { required: false, available: true, banks: [] } });
+  }
+  if (!isPaystackConfigured()) {
+    return res.status(200).json({ ok: true, data: { required: true, available: false, banks: [] } });
+  }
+  try {
+    const banks = await listPaystackBanks();
+    return res.status(200).json({ ok: true, data: { required: true, available: true, banks } });
+  } catch {
+    return res.status(200).json({ ok: true, data: { required: true, available: false, banks: [] } });
+  }
+});
+
 authRouter.post(
   '/register',
   authLimiter,
   async (req: Request, res: Response) => {
     try {
-      const { email, password, storeName } = req.body as {
+      const { email, password, storeName, bankCode, accountNumber, accountName, payoutConsent } = req.body as {
         email?: unknown;
         password?: unknown;
         storeName?: unknown;
+        bankCode?: unknown;
+        accountNumber?: unknown;
+        accountName?: unknown;
+        payoutConsent?: unknown;
       };
 
       // --- Validate input ---
@@ -102,6 +132,21 @@ authRouter.post(
 
       if (!isNonEmptyString(storeName, STORE_NAME_MAX)) {
         errors.push(`Store name must be between ${STORE_NAME_MIN} and ${STORE_NAME_MAX} characters.`);
+      }
+
+      if (config.paystackSubaccountsRequired) {
+        if (typeof bankCode !== 'string' || !/^\d{2,10}$/.test(bankCode)) {
+          errors.push('Select a valid bank.');
+        }
+        if (typeof accountNumber !== 'string' || !/^\d{10}$/.test(accountNumber)) {
+          errors.push('Enter a valid 10-digit bank account number.');
+        }
+        if (!isNonEmptyString(accountName, 120)) {
+          errors.push('Enter the account holder name shown by your bank.');
+        }
+        if (payoutConsent !== true) {
+          errors.push('Confirm that Paystack may settle this store’s payments to the selected account.');
+        }
       }
 
       if (errors.length > 0) {
@@ -129,6 +174,45 @@ authRouter.post(
         return res.status(409).json(body);
       }
 
+      // Verify the merchant-provided destination with Paystack before creating
+      // the subaccount. Account numbers are sent only to Paystack and are never
+      // written to Quedger's database or logs.
+      const storeId = crypto.randomUUID();
+      let subaccountCode: string | null = null;
+      if (config.paystackSubaccountsRequired) {
+        if (!isPaystackConfigured()) {
+          return res.status(503).json({
+            ok: false,
+            code: 'PAYOUT_SETUP_UNAVAILABLE',
+            message: 'Payout account setup is temporarily unavailable. Please try again later.',
+          } satisfies ApiError);
+        }
+        try {
+          const resolved = await resolvePaystackBankAccount(accountNumber as string, bankCode as string);
+          if (normalizeAccountName(resolved.accountName) !== normalizeAccountName(accountName as string)) {
+            return res.status(400).json({
+              ok: false,
+              code: 'PAYOUT_ACCOUNT_NAME_MISMATCH',
+              message: 'The account name does not match the bank’s verified name. Check the details and try again.',
+            } satisfies ApiError);
+          }
+          subaccountCode = await createPaystackSubaccount({
+            storeId,
+            businessName: storeNameTrimmed,
+            contactEmail: normalizedEmail,
+            accountHolderName: resolved.accountName,
+            bankCode: bankCode as string,
+            accountNumber: accountNumber as string,
+          });
+        } catch {
+          return res.status(503).json({
+            ok: false,
+            code: 'PAYOUT_SETUP_UNAVAILABLE',
+            message: 'We could not verify or connect this payout account. Check the details or try again later.',
+          } satisfies ApiError);
+        }
+      }
+
       // --- Hash password ---
       const passwordHash = await hashPassword(password as string);
 
@@ -153,8 +237,9 @@ authRouter.post(
         }
 
         const storeResult = await client.query<{ id: string; name: string; slug: string }>(
-          'INSERT INTO stores (name, slug) VALUES ($1, $2) RETURNING id, name, slug',
-          [storeNameTrimmed, finalSlug],
+          `INSERT INTO stores (id, name, slug, paystack_subaccount_code)
+           VALUES ($1, $2, $3, $4) RETURNING id, name, slug`,
+          [storeId, storeNameTrimmed, finalSlug, subaccountCode],
         );
 
         store = storeResult.rows[0]!;
@@ -177,6 +262,7 @@ authRouter.post(
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK').catch(() => undefined);
+        if (subaccountCode) await deactivatePaystackSubaccount(subaccountCode);
         throw err;
       } finally {
         client.release();

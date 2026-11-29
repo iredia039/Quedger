@@ -194,10 +194,26 @@ export const api = {
 
   auth: {
     getCsrfToken: () => fetchCsrfToken(),
-    register: (email: string, password: string, storeName: string) =>
+    payoutSetup: () => apiFetch<{ required: boolean; available: boolean; banks: Array<{ name: string; code: string }> }>('/api/auth/payout-setup'),
+    register: (
+      email: string,
+      password: string,
+      storeName: string,
+      payout?: { bankCode: string; accountNumber: string; accountName: string; consent: boolean },
+    ) =>
       apiFetch<AuthSession>('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ email, password, storeName }),
+        body: JSON.stringify({
+          email,
+          password,
+          storeName,
+          ...(payout ? {
+            bankCode: payout.bankCode,
+            accountNumber: payout.accountNumber,
+            accountName: payout.accountName,
+            payoutConsent: payout.consent,
+          } : {}),
+        }),
       }),
     login: (email: string, password: string) =>
       apiFetch<AuthSession>('/api/auth/login', {

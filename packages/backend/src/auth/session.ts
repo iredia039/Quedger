@@ -48,7 +48,7 @@ export function sessionMiddleware(): RequestHandler {
       httpOnly: true,
       // Secure is required when SameSite=None (cross-origin) and strongly recommended in production.
       secure: config.env === 'production',
-      // Use SameSite=None when the frontend and backend are on different origins (e.g. Vercel + Railway).
+      // Use SameSite=None when the frontend and backend are on different origins.
       // SameSite=None requires Secure=true; browsers reject None cookies over HTTP.
       sameSite: config.crossOrigin ? 'none' : 'lax',
       maxAge: config.sessionMaxAge * 1000, // Convert seconds to milliseconds

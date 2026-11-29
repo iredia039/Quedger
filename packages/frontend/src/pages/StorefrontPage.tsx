@@ -176,7 +176,7 @@ export function StorefrontPage() {
                 </details>
                 <details className="faq-item">
                   <summary>Are these real payments?</summary>
-                  <p>This Quedger demo uses Paystack test mode. No real funds are transferred.</p>
+                  <p>Paystack test mode is active. No real funds are transferred.</p>
                 </details>
                 <details className="faq-item">
                   <summary>What if an item becomes unavailable?</summary>

@@ -46,7 +46,10 @@ export function createApp(): express.Application {
   // proxy is deliberately limited to one hop above). Reject plain HTTP instead
   // of redirecting state-changing requests and their bodies.
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (config.env === 'production' && !req.secure) {
+    // Render's private health probes connect to the service over HTTP. The
+    // health response contains only readiness/version data, so allow that
+    // read-only endpoint through while keeping all application routes HTTPS-only.
+    if (config.env === 'production' && !req.secure && req.path !== '/health') {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(426).json({
         ok: false,
@@ -79,6 +82,11 @@ export function createApp(): express.Application {
       crossOriginEmbedderPolicy: config.env === 'production', // only enable in prod; relaxed in dev for third-party assets
     }),
   );
+
+  // Health checks must not touch CORS policy, rate limits, or the
+  // PostgreSQL-backed session store. The endpoint exposes readiness/version
+  // data only and reports database failure itself as 503.
+  app.use('/health', healthRouter);
 
   // -------------------------------------------------------------------------
   // CORS — explicit allowlist, not wildcard
@@ -175,7 +183,6 @@ export function createApp(): express.Application {
   // -------------------------------------------------------------------------
   // Routes
   // -------------------------------------------------------------------------
-  app.use('/health', healthRouter);
   app.use('/api/auth', authRouter);
 
   // Public checkout/storefront routes MUST come before apiRouter.

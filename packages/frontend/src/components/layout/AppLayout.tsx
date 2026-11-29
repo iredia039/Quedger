@@ -70,7 +70,7 @@ export function AppLayout() {
           </details>
           <details className="faq-item">
             <summary>How do I get help with my store account?</summary>
-            <p>Contact the Quedger administrator through the support channel provided by your organization. This demo has no support mailbox configured.</p>
+            <p>Contact your organization administrator for account support. A direct support email is not configured.</p>
           </details>
         </div>
       </Modal>

@@ -129,6 +129,10 @@ apiRouter.patch('/store', async (req: Request, res: Response) => {
       const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: `Currency must be one of: ${SUPPORTED_CURRENCIES.join(', ')}.` };
       return res.status(400).json(body);
     }
+    if (config.paystackSubaccountsRequired && defaultCurrency !== 'NGN') {
+      const body: ApiError = { ok: false, code: 'VALIDATION_ERROR', message: 'Merchant settlements currently support NGN stores only.' };
+      return res.status(400).json(body);
+    }
   }
 
   try {

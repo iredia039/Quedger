@@ -46,6 +46,9 @@ export const config = {
   // Database — URL kept in config, never exposed via API
   db: {
     url: required('DATABASE_URL'),
+    // Optional elevated connection used only by the explicit migration command.
+    // Keep it unset in the web service unless migrations run as a release step.
+    migrationUrl: process.env['MIGRATION_DATABASE_URL'] || null,
     poolMax: optionalInt('DB_POOL_MAX', 10),
     ssl: optionalBool('DB_SSL', false),
   },
@@ -53,7 +56,7 @@ export const config = {
   // CORS — only the listed origin(s) are allowed
   corsOrigin: optional('CORS_ORIGIN', 'http://localhost:5173'),
 
-  // Set to true when the frontend and backend are on different origins (e.g. Vercel + Railway).
+  // Set to true when the frontend and backend are on different origins.
   // Switches session and CSRF cookies to SameSite=None; Secure so browsers send them cross-origin.
   // Must only be enabled with HTTPS on both ends.
   crossOrigin: optionalBool('CROSS_ORIGIN_COOKIES', false),
@@ -74,6 +77,14 @@ export const config = {
   // Paystack — test mode only. Use sk_test_... key.
   // Keep secret key server-side; never expose to frontend or logs.
   paystackSecretKey: process.env['PAYSTACK_SECRET_KEY'] ?? null,
+  // In production, merchants must have a Paystack subaccount before checkout.
+  // Development and tests can leave onboarding disabled unless explicitly enabled.
+  paystackSubaccountsRequired: process.env['NODE_ENV'] === 'production'
+    ? true
+    : optionalBool('PAYSTACK_SUBACCOUNTS_REQUIRED', false),
+  // Current Paystack webhook signing secret (whsec_...). The legacy webhook
+  // signature remains supported while the Paystack secret key is active.
+  paystackWebhookSecret: process.env['PAYSTACK_WEBHOOK_SECRET'] ?? null,
 
   // Callback URL for Paystack redirect after payment (must be a trusted, configured URL).
   // The callback does NOT mark payment as successful — webhook verification does.
@@ -128,7 +139,7 @@ if (config.env === 'production') {
     throw new Error('DB_SSL=true is required for production database connections');
   }
   if (!config.crossOrigin) {
-    throw new Error('CROSS_ORIGIN_COOKIES=true is required for the separate Vercel frontend and Railway API');
+    throw new Error('CROSS_ORIGIN_COOKIES=true is required when the frontend and API use separate origins');
   }
 
   for (const origin of config.corsOrigin.split(',').map((value) => value.trim())) {

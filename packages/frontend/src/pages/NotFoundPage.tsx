@@ -20,7 +20,7 @@ export function NotFoundPage() {
           <Link to="/products" className="btn-secondary">View products</Link>
         </div>
         <p className="mt-7 border-t border-border pt-5 text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-          Quedger demo · Payments run in Paystack test mode only
+          Paystack test mode is active. No real funds are transferred.
         </p>
       </section>
     </main>

@@ -36,7 +36,7 @@ export const { doubleCsrfProtection, generateCsrfToken } = doubleCsrf({
   cookieName: 'quedger.csrf',
   cookieOptions: {
     httpOnly: false, // Must be readable by JavaScript to include in x-csrf-token header
-    // Use SameSite=None when the frontend and backend are on different origins (e.g. Vercel + Railway).
+    // Use SameSite=None when the frontend and backend are on different origins.
     // SameSite=None requires Secure=true; browsers reject None cookies over HTTP.
     sameSite: config.crossOrigin ? 'none' : ('lax' as const),
     secure: config.env === 'production',

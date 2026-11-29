@@ -4,7 +4,7 @@ A fintech-style demonstration merchant management and point-of-sale platform. Qu
 
 > **Demo disclaimer:** All payments use Paystack sandbox/test mode. Quedger does not process real money, transfer real funds, or connect to a live payment provider. It is not certified or ready for production financial use without a separate security review, production Paystack configuration, and regulatory assessment.
 
-Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). The checked-in Vercel and Railway manifests are templates for a sandbox/demo deployment; they do not make Quedger production-ready.
+Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). The checked-in Vercel and Render manifests are templates for a sandbox/demo deployment; they do not make Quedger production-ready.
 
 ---
 
@@ -460,6 +460,8 @@ pnpm dev
 | `SESSION_MAX_AGE` | — | Session lifetime in seconds (default: `86400`) |
 | `LOG_LEVEL` | — | `trace` / `debug` / `info` / `warn` / `error` |
 | `PAYSTACK_SECRET_KEY` | — | Paystack test key (`sk_test_...`) only. Missing or live-mode keys disable new payment initialization with 503. |
+| `PAYSTACK_SUBACCOUNTS_REQUIRED` | — | Requires one verified Paystack subaccount per store before checkout; defaults to true in production and false in development/test. |
+| `PAYSTACK_WEBHOOK_SECRET` | — | Optional current timestamped webhook signing secret (`whsec_...`); legacy signed-header verification remains supported. |
 | `PAYSTACK_CALLBACK_URL` | — | Backend callback URL after Paystack payment (default: `http://localhost:3001/api/checkout/paystack/callback`) |
 | `ANALYTICS_TIMEZONE` | — | IANA timezone for analytics date boundaries and daily grouping (default: `Africa/Lagos`) |
 | `AI_API_KEY` | — | OpenRouter API key (`sk-or-v1-...`). Without it, the assistant returns a graceful unavailable message. Get one at [openrouter.ai/keys](https://openrouter.ai/keys). |
@@ -609,18 +611,24 @@ Cart is managed client-side via `CartContext` backed by `sessionStorage`. Cart s
 
 ### Merchant settlement model
 
-- **Single configured account:** All payments go to the account associated with `PAYSTACK_SECRET_KEY`.
-- **No subaccounts:** Individual merchant settlement to separate accounts is NOT configured. All settlements go to one account.
-- **Future:** Paystack subaccounts would be required for individual merchant settlement.
+- When `PAYSTACK_SUBACCOUNTS_REQUIRED=true`, registration asks for the merchant's bank, account number and bank-verified account name, obtains explicit settlement consent, and creates a Paystack subaccount for the store. Quedger retains the Paystack subaccount code, not the full account number.
+- Checkout currently supports NGN settlement only. It includes the store's subaccount in Paystack transaction initialization, sets the platform share to 0%, and sets the subaccount as fee bearer. Changing the platform fee or who bears provider fees requires an explicit business decision and merchant disclosure.
+- Checkout is blocked until Paystack reports a subaccount as active and verified. Paystack may hold a new subaccount's first settlement for manual review; settlement follows Paystack's schedule and is not an instant payout when a charge succeeds.
+- Webhook processing checks that the verified event's subaccount matches the code snapshotted on the transaction before marking the order paid. Duplicate event processing continues through the idempotent transaction workflow.
+- This repository accepts test keys only. The subaccount and split-routing code has not been exercised against Paystack from this environment, so this does not establish that onboarding or settlement is operational. No live payment or payout is enabled.
 
 ### Test mode setup
 
 1. Register at [dashboard.paystack.com](https://dashboard.paystack.com)
 2. Get a `sk_test_...` key from the API Keys section
 3. Set `PAYSTACK_SECRET_KEY=sk_test_...` in `.env`
-4. For webhook testing: use Paystack's test dashboard or ngrok to expose the local webhook endpoint
-5. Set webhook URL in Paystack dashboard to `https://your-domain/api/webhooks/paystack`
-6. Test cards: `4084084084084081` (success), `4000000000000002` (declined)
+4. Set `PAYSTACK_SUBACCOUNTS_REQUIRED=true` to exercise bank onboarding. A merchant enters an account number during registration; the backend resolves its account name and creates the linked Paystack subaccount. Do not test with a real merchant bank account.
+5. For webhook testing: use Paystack's test dashboard or a secure tunnel to expose the local webhook endpoint.
+6. Set webhook URL in Paystack dashboard to `https://your-domain/api/webhooks/paystack` and configure the signing secret.
+7. Check that the subaccount is active and verified in Paystack before checkout; otherwise Quedger intentionally blocks payment initialization.
+8. Test cards: `4084084084084081` (success), `4000000000000002` (declined)
+
+Paystack's subaccount creation API does not provide an idempotency key. If a create request times out ambiguously, a provider-side subaccount may exist without a Quedger store record. The request includes the Quedger store ID in provider metadata to support manual reconciliation; reconcile before retrying registration.
 
 ### Without Paystack credentials
 
@@ -641,6 +649,7 @@ Orders are created and payment tokens are issued. Orders remain in `awaiting_pay
 | `0007_sales_analytics_indexes` | Partial/composite indexes for analytics query performance |
 | `0008_inventory_alerts` | Composite index supporting inventory alert queries (no new table) |
 | `0009_store_scoped_order_idempotency` | Scopes order idempotency keys to stores to prevent cross-store payment-token disclosure |
+| `0010_merchant_paystack_subaccounts` | Stores each merchant's Paystack subaccount code and snapshots the payment destination on transactions; full bank account numbers are not retained |
 
 ```bash
 pnpm db:migrate            # Apply pending migrations
@@ -935,10 +944,11 @@ Product creation now sends a UUID idempotency key. A store-scoped unique index r
 - Integration is in **test mode** only. Use `sk_test_...` keys.
 - Buyers explicitly prepare Paystack test checkout from the public payment-status page; order creation alone does not call the provider.
 - Payment status is the exclusive authority of the backend, confirmed by Paystack webhook.
-- A single Paystack merchant account is supported. Subaccounts for individual merchant settlement are not implemented.
+- Per-store Paystack subaccount onboarding and NGN split routing are implemented behind `PAYSTACK_SUBACCOUNTS_REQUIRED`. Checkout fails closed when the code is missing, non-NGN, inactive, or unverified. Test-key-only code has not been verified against Paystack; real-money settlement remains disabled.
 - Webhook endpoint: `POST /api/webhooks/paystack` — configure in Paystack dashboard.
+- The current timestamped `Paystack-Signature` header is verified with the configured `PAYSTACK_WEBHOOK_SECRET` (`whsec_...`) and a five-minute clock window. The legacy `x-paystack-signature` header remains supported while Paystack sends it with the secret key. Payment initialization still accepts test keys only.
 - `PAYSTACK_CALLBACK_URL` must target the backend `/api/checkout/paystack/callback` route. That endpoint maps the Paystack reference back to the opaque payment token and redirects to the frontend status page; the redirect does NOT confirm payment. For an external Paystack test checkout, configure a publicly reachable backend URL (for example, a secure tunnel during local development).
-- Before enabling real payments: require production credentials, proper webhook configuration, Paystack account verification, signed webhook testing, reconciliation, and refund handling.
+- Before enabling real payments: authorize the live-key transition, configure and test production subaccount onboarding and signed webhooks, confirm Paystack's settlement/fee configuration, complete reconciliation and refund workflows, and conduct a separate security/compliance review. The current code rejects live keys.
 
 ---
 
@@ -981,7 +991,9 @@ Regression coverage added or updated for anonymous buyer checkout, store-scoped 
 
 ### Actual integration status and remaining limitations
 
-- Paystack server initialization, status verification, and HMAC webhook handling are implemented for test keys. No live credentials, live transactions, merchant subaccounts/settlement routing, reconciliation, refunds, or production webhook deployment have been verified. Stock is not reserved at order creation; concurrent pending orders can compete for the same stock.
+- Paystack test-key initialization, per-store subaccount onboarding/split routing, status verification, and HMAC webhook handling are implemented. The subaccount flow has not been exercised against Paystack; no live credentials, live transactions, reconciliation, refunds, or production webhook deployment have been verified. Stock is not reserved at order creation; concurrent pending orders can compete for the same stock.
+- `0010_merchant_paystack_subaccounts` must be applied before deploying this version. For a Render deployment, the Blueprint runs it in the pre-deploy migration step. Test keys are the only keys accepted; live payments remain disabled.
+- Subaccount creation cannot be made idempotent through Paystack's API. An ambiguous provider timeout can leave an orphan subaccount; its metadata includes the Quedger store ID for operator reconciliation before retrying.
 - Paystack callbacks must target the backend `/api/checkout/paystack/callback` endpoint. Confirm `PAYSTACK_CALLBACK_URL` in an existing local `.env`; the example/default now targets that endpoint. External test checkout requires the callback to be publicly reachable.
 - The assistant uses OpenRouter through a server-side key and deterministic backend analytics/inventory context. Automated tests cover mocked provider responses and missing-key fallback; no live provider request was made during this audit. The assistant is presentation-only and cannot mutate records.
 - Authentication uses Argon2id and PostgreSQL-backed sessions with session regeneration. Email verification and password recovery are not implemented. CSRF and rate limits are present, but rate-limit storage is in-memory and therefore not shared across instances.
@@ -1022,7 +1034,7 @@ Order creation is available only through `POST /api/checkout/cart`; the removed 
 
 ## Security hardening pass (2026-11-22)
 
-- In production, the backend rejects every plaintext HTTP request, including health and API routes, with `426 HTTPS_REQUIRED`; it does not redirect request bodies. TLS may terminate at the configured one-hop trusted reverse proxy. HSTS remains enabled through Helmet. Production `CORS_ORIGIN` entries and `PAYSTACK_CALLBACK_URL` must use HTTPS, so the local HTTP defaults in `.env.example` must be changed for deployment.
+- In production, the backend rejects plaintext HTTP requests to application routes with `426 HTTPS_REQUIRED`; it does not redirect request bodies. The read-only `/health` readiness route is allowed over the hosting platform's internal HTTP probe and returns no secrets or customer data. TLS may terminate at the configured one-hop trusted reverse proxy. HSTS remains enabled through Helmet. Production `CORS_ORIGIN` entries and `PAYSTACK_CALLBACK_URL` must use HTTPS, so the local HTTP defaults in `.env.example` must be changed for deployment.
 - The payment page now places the merchant name from the backend's Store record and the exact database-calculated amount together under a clear confirmation prompt. This confirms which Store record and amount the payment request identifies; Quedger does not independently verify a merchant's legal identity.
 - Argon2id password hashing and the per-IP login rate limit were already present and remain in use.
 
@@ -1060,3 +1072,13 @@ The QR Checkout page can copy the merchant storefront URL and reports whether th
 - The cookie notice describes essential session cookies and browser-stored preferences only. It does not introduce analytics or advertising cookies.
 
 This UI follow-up has not had a keyboard/screen-reader or device-width audit. Automated tests were not run for this change. Existing project limitations concerning live payments, production security review, and representative capacity testing still apply.
+
+---
+
+## Production readiness review (2026-11-29)
+
+- Generic customer-facing “demo” wording was removed from the not-found, cookie, support, and storefront copy. Checkout and help views continue to identify Paystack test mode and state that no real funds move; that disclosure remains until a verified live integration exists.
+- Paystack's current timestamped `Paystack-Signature` webhook format is supported. The backend verifies HMAC-SHA512 over the raw body, enforces the documented five-minute timestamp window, uses constant-time comparison, and rejects malformed or stale signatures. The older `x-paystack-signature` path remains for compatibility.
+- Added focused tests for valid, stale, malformed, tampered-body, and unconfigured-secret signature cases.
+- Verification on this pass: `pnpm build` passed; frontend tests passed (45); the focused webhook signature suite passed (4); `pnpm audit --prod` found no known vulnerabilities. The full backend suite could not be verified because the local PostgreSQL server rejected the synthetic test credentials. No live Paystack requests or deployment were performed.
+- This review does not certify Quedger as production-ready. Live Paystack keys remain rejected. Subaccount routing is implemented but has not been tested with Paystack; live webhook configuration and reconciliation, refunds/disputes, email verification and recovery, MFA, shared rate limiting, operational monitoring, backup restoration, independent security/accessibility review, and representative capacity testing remain outstanding. Do not remove payment-mode disclosures or use real customer data until those items are completed and verified.

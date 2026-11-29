@@ -28,7 +28,7 @@ const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 // Use a direct pool for migrations (may need elevated permissions)
 function getMigrationPool(): pg.Pool {
   return new pg.Pool({
-    connectionString: config.db.url,
+    connectionString: config.db.migrationUrl ?? config.db.url,
     ssl: config.db.ssl ? { rejectUnauthorized: true } : false,
     max: 1,
   });

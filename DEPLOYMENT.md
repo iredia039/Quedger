@@ -1,13 +1,15 @@
 # Deployment Guide
 
-Quedger has Vercel (frontend) and Railway (backend) build manifests. This guide prepares a **sandbox/demo deployment**. It does not certify the application for production financial use or enable real payments.
+Quedger has a Vercel frontend manifest and a Render backend Blueprint (`render.yaml`). This guide prepares a **sandbox deployment**. It does not certify the application for production financial use or enable real payments.
 
 ## Before deploying
 
 - Use synthetic data and a dedicated remote PostgreSQL database. Configure a migration identity separately from the least-privilege application identity.
 - Set the frontend's exact public origin and backend's exact public origin. Use HTTPS on both.
 - Do not paste credentials into Git, build logs, tickets, or chat. Set them in the platform's secret environment-variable settings.
-- Keep Paystack unset to disable checkout initialization, or use a Paystack test key only. Live keys are rejected by this demo.
+- Keep Paystack unset to disable checkout initialization, or use a Paystack test key only. Live keys are rejected by the current implementation.
+- Merchant subaccounts are enabled by default in production. Registration resolves and confirms a Nigerian bank account through Paystack, creates one subaccount per store, and retains only its Paystack subaccount code. Checkout sends NGN payments to that subaccount with a 0% platform share and the subaccount bearing Paystack processing fees.
+- Paystack settlement follows the provider's settlement schedule; it is not an instant payout at the moment a charge succeeds. Paystack may hold a new subaccount's first settlement until manual verification. Quedger blocks checkout until Paystack reports the subaccount active and verified.
 - Review the outstanding release blockers below before exposing a deployment to customers.
 
 ## Vercel frontend
@@ -19,13 +21,14 @@ Quedger has Vercel (frontend) and Railway (backend) build manifests. This guide 
 
 The frontend build no longer publishes JavaScript source maps. Theme initialization is loaded from a same-origin static script so the configured script CSP does not need `unsafe-inline`.
 
-## Railway backend
+## Render backend
 
-1. Deploy the repository root using the checked-in Railway/Nixpacks configuration. The build creates the shared package and backend; the start command runs the compiled backend.
-2. Configure the environment variables below in Railway. The backend rejects production startup when critical values are missing, placeholders, or use local HTTP/database settings.
-3. Use Railway's private network for PostgreSQL where available, with TLS enabled and certificate verification. Provision the schema using the migration identity before starting the app.
-4. Set the service health check to `/health`. It returns `503` when PostgreSQL is unavailable, preventing an unusable instance from being marked ready.
-5. The service listens on the platform-provided `PORT`. TLS terminates at the hosting edge; the edge must overwrite forwarded-protocol headers. The backend trusts one proxy hop and rejects requests it sees as plaintext.
+1. Create a Render PostgreSQL database and a restricted runtime database role, then create a separate migration role with the schema privileges required by the SQL migrations. Keep backups enabled and test a restore before using valuable data. Render's Blueprint intentionally does not provision a database or assume the default owner role is suitable for runtime.
+2. Import the repository as a Render Blueprint and select `render.yaml`. The build runs from the monorepo root, installs from the checked-in pnpm lockfile, builds the shared package and backend, runs migrations in the release step, then starts the compiled backend.
+3. Choose a paid web service plan if you want Render's `preDeployCommand` to run migrations automatically. On plans without pre-deploy commands, run `pnpm db:migrate` as a one-off release step with `MIGRATION_DATABASE_URL` set to the migration role; do not run migrations from every app instance.
+4. Use the database's **external** connection string for both database roles, with its hostname intact. The backend requires TLS and validates the database certificate (`DB_SSL=true`); Render's internal PostgreSQL URL uses a self-signed certificate and does not work with this strict validation setting. If PostgreSQL external access is restricted by IP, allow the Render service's current outbound IP ranges. Keep the service and database in the Frankfurt region where practical; external PostgreSQL connections traverse the network and can add latency.
+5. Set the Blueprint's prompted `CORS_ORIGIN` to the exact HTTPS origin of the frontend, without a trailing slash or path. The backend health check is `/health`; it reports 503 when PostgreSQL is unavailable. Render's HTTP health probe uses the service's internal HTTP hop, so only this read-only health endpoint is allowed over that hop. Application routes still require HTTPS.
+6. Render terminates public TLS and forwards requests to the app over HTTP. The backend trusts one proxy hop, and the service listens on Render's `PORT`.
 
 ## Backend environment
 
@@ -34,24 +37,29 @@ Set these values in the backend service environment (not in frontend build setti
 | Variable | Deployment value |
 |---|---|
 | `NODE_ENV` | `production` |
-| `PORT` | Set by Railway; otherwise defaults to `3001` |
-| `DATABASE_URL` | Remote PostgreSQL URL. For a one-off migration job, use the migration identity; for the running service, use the restricted runtime identity. |
-| `DB_SSL` | `true`; the database certificate must validate |
-| `DB_POOL_MAX` | Set to fit the database connection budget across all app instances |
+| `PORT` | Set by Render; otherwise defaults to `3001` |
+| `DATABASE_URL` | Render PostgreSQL external connection string for the restricted runtime identity |
+| `MIGRATION_DATABASE_URL` | Separate migration-role connection string, used only by `pnpm db:migrate`; the normal service pool continues to use `DATABASE_URL` |
+| `DB_SSL` | `true`; the external database certificate must validate |
+| `DB_POOL_MAX` | Blueprint defaults to 5; keep total connections within the database limit across all instances and migration jobs |
 | `SESSION_SECRET` | Unique random value of at least 32 characters; generate with `openssl rand -base64 48` |
 | `CORS_ORIGIN` | Exact HTTPS frontend origin(s), comma-separated, no paths |
-| `CROSS_ORIGIN_COOKIES` | `true` for the separate Vercel frontend and Railway API |
-| `PAYSTACK_CALLBACK_URL` | `https://<backend-host>/api/checkout/paystack/callback` |
-| `PAYSTACK_SECRET_KEY` | Leave blank to disable Paystack, or set a test key (`sk_test_...`) only |
+| `CROSS_ORIGIN_COOKIES` | `true` for the separate Vercel frontend and Render API |
+| `PAYSTACK_CALLBACK_URL` | `https://<render-api-host>/api/checkout/paystack/callback` |
+| `PAYSTACK_SECRET_KEY` | Test secret key (`sk_test_...`) required for merchant subaccount onboarding and checkout; live keys are rejected |
+| `PAYSTACK_SUBACCOUNTS_REQUIRED` | `true` in production (default); set `true` in test environments to exercise merchant bank onboarding |
+| `PAYSTACK_WEBHOOK_SECRET` | Paystack webhook signing secret (`whsec_...`) for timestamped `Paystack-Signature` validation; keep blank only while using the legacy signed header |
 | `AI_API_KEY` | Optional server-side provider key; omit to use deterministic fallback responses |
 | `AI_MODEL` / `AI_MAX_TOKENS` | Optional model and response budget |
 | `ANALYTICS_TIMEZONE` | Optional IANA timezone; defaults to `Africa/Lagos` |
 
-The checked-in `packages/backend/.env.example` contains local-only defaults. Do not copy those HTTP origins or `DB_SSL=false` into production. `packages/frontend/.env.example` contains only the public API-origin placeholder.
+The checked-in `packages/backend/.env.example` contains local-only defaults. Do not copy those HTTP origins or `DB_SSL=false` into production. `packages/frontend/.env.example` contains only the public API-origin placeholder. Set secrets in Render's service environment; do not put secret values in `render.yaml` or browser-facing `VITE_` variables. With subaccounts required, omitting `PAYSTACK_SECRET_KEY` intentionally blocks registration payout setup and checkout.
 
 ## Database migration and rollback
 
-Run `pnpm db:migrate` as a one-off release step with the migration database identity before the new application version receives traffic. Do not run schema migrations in every app instance at startup. Keep a verified backup before schema changes; rollback migration files are not a substitute for restoring and validating a backup. The app needs only runtime table privileges after migration; avoid granting schema-owner privileges to the runtime user.
+The Render Blueprint runs `pnpm db:migrate` before deployment using `MIGRATION_DATABASE_URL`. The migration runner falls back to `DATABASE_URL` for local development, so production must set the migration URL explicitly to preserve privilege separation. Do not run schema migrations in every app instance at startup. Keep a verified backup before schema changes; rollback migration files are not a substitute for restoring and validating a backup. The app needs only runtime table privileges after migration; avoid granting schema-owner privileges to the runtime user.
+
+For Paystack webhooks, prefer the current timestamped `Paystack-Signature` header and configure its `whsec_...` signing secret. The backend validates the timestamp within a five-minute window and checks the HMAC against the unmodified raw request body. The older `x-paystack-signature` format remains a compatibility fallback while Paystack sends it. Configure and verify separate test/live endpoints and signing secrets in Paystack; this repository currently accepts test secret keys only. In production mode, a successful webhook must also contain the same Paystack subaccount code that was snapshotted when the transaction was initialized.
 
 Before changing or rolling back a deployed schema, confirm that the previous application version remains compatible. Migration and recovery procedures have not been exercised against a production-sized database.
 
@@ -61,9 +69,9 @@ After deployment:
 
 1. Confirm `/health` returns HTTP 200 and `services.database` is `ok`.
 2. Confirm the frontend loads from HTTPS and API requests target the configured HTTPS backend origin.
-3. Confirm a plaintext backend request is rejected and the HTTPS response has HSTS/security headers.
+3. Confirm a plaintext request to an application route is rejected and the HTTPS response has HSTS/security headers. `/health` is intentionally exempt from the HTTPS gate for Render's private readiness probe and contains no secrets or customer data.
 4. Register a synthetic merchant, sign in, create a synthetic product, and confirm store isolation with a second account.
-5. If testing checkout, use Paystack test credentials and verify payment through the backend webhook. Browser redirects are not payment evidence.
+5. If testing checkout, use Paystack test credentials. Verify that the test subaccount is active and verified in Paystack, then verify payment through the backend webhook. Browser redirects are not payment evidence.
 6. Confirm no secret value appears in the frontend bundle, responses, or logs. Keep secrets in the platform settings and rotate any value accidentally exposed.
 7. Confirm database backups and a restore procedure before storing valuable data.
 
@@ -75,7 +83,8 @@ This project is not ready for production financial use. Before production exposu
 - MFA enrollment, challenge, recovery, and enforcement for sensitive account changes are not implemented.
 - Browser-side request signing is not an available security boundary: any browser-held signing secret can be read by the client. Use a standard asymmetric device-authentication design only if a concrete threat model requires it. HTTPS and CSRF are the current request protections.
 - Login, assistant, and checkout rate limits use per-process memory and are not shared or durable across replicas. Use a shared store before horizontal scaling.
-- Paystack is sandbox/test only. Merchant-specific settlement, production webhooks, reconciliation, refunds, and live-money security review are not configured.
+- Paystack is test-key only. Subaccount onboarding and split routing are implemented, but have not been exercised against Paystack from this environment. Live credentials, production webhook delivery, reconciliation, refunds, and live-money security review are not configured.
+- A Paystack timeout during subaccount creation can leave a provider-side subaccount without a Quedger store record. The request includes the Quedger store ID as provider metadata for reconciliation, but the provider API does not offer an idempotency key for subaccount creation. Check/reconcile provider subaccounts before retrying an ambiguous registration.
 - No independent penetration test, representative load test, full keyboard/screen-reader audit, or production backup-restore test has been performed. The millions-of-users target is unmeasured.
 
 The deployment manifests are operational templates, not evidence of production readiness. Do not enable live payments or use real customer data until these release blockers and applicable compliance requirements are resolved.
@@ -91,3 +100,19 @@ The deployment manifests are operational templates, not evidence of production r
 - `pnpm lint` could not run because ESLint is not installed in this workspace.
 
 No external Vercel/Railway deployment, production database TLS handshake, domain/CORS configuration, webhook delivery, backup restore, or production-sized load test was performed.
+
+## Merchant subaccount implementation checks (2026-11-29)
+
+- `pnpm build` passed for shared, backend, and frontend packages.
+- Focused mocked backend tests passed for Paystack bank filtering, account resolution, subaccount creation payload, split initialization, active/verified gating, and webhook signature validation (2 suites / 9 tests).
+- `git diff --check` passed. No live or sandbox Paystack API call was made; registration, provider account verification, provider settlement timing, and webhook delivery still require a Paystack test account and a publicly reachable test deployment.
+- Migration `0010_merchant_paystack_subaccounts` has not been applied to a hosted database. Apply it through the Render migration release step before serving the new backend.
+- Because Paystack's create-subaccount endpoint has no idempotency key, manually reconcile provider subaccounts using their Quedger store ID metadata after an ambiguous timeout before retrying registration.
+
+## Render preparation checks (2026-11-29)
+
+- `render.yaml` parsed successfully with PyYAML. `pnpm install --frozen-lockfile` completed without changing the lockfile.
+- `pnpm build` passed for shared, backend, and frontend packages.
+- A production-mode local probe confirmed plain HTTP application routes return `426 HTTPS_REQUIRED`, while `/health` remains probeable and returns `503` when the configured database is unreachable. The health route runs before CORS and database-backed session middleware so it can report database readiness reliably.
+- Frontend tests passed (45 tests). Backend tests were attempted using synthetic local database credentials but could not run successfully because the configured local PostgreSQL server rejected those credentials (159 failures; 52 passed). No existing database credentials were inspected or changed.
+- No Render Blueprint sync/deploy, Render PostgreSQL TLS connection, real migration, frontend domain/CORS handshake, Paystack subaccount or webhook, or backup/restore was performed. Those must be checked in the Render account before treating the service as deployable.

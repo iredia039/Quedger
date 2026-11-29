@@ -16,7 +16,12 @@ interface AuthContextValue {
   loading: boolean;
   error: string | null;
   login: (email: string, password: string) => Promise<boolean>;
-  register: (email: string, password: string, storeName: string) => Promise<boolean>;
+  register: (
+    email: string,
+    password: string,
+    storeName: string,
+    payout?: { bankCode: string; accountNumber: string; accountName: string; consent: boolean },
+  ) => Promise<boolean>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -62,10 +67,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return false;
   }, []);
 
-  const register = useCallback(async (email: string, password: string, storeName: string): Promise<boolean> => {
+  const register = useCallback(async (
+    email: string,
+    password: string,
+    storeName: string,
+    payout?: { bankCode: string; accountNumber: string; accountName: string; consent: boolean },
+  ): Promise<boolean> => {
     setError(null);
     setLoading(true);
-    const res = await api.auth.register(email, password, storeName);
+    const res = await api.auth.register(email, password, storeName, payout);
     setLoading(false);
     if (res.ok) {
       // Same as login: session regeneration invalidates any prior CSRF token.

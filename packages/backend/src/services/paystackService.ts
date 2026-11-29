@@ -9,10 +9,9 @@
  *  - Duplicate webhook events are handled idempotently.
  *
  * Merchant settlement model:
- *  - Single configured Paystack account (PAYSTACK_SECRET_KEY env var).
- *  - Subaccounts are NOT configured in this implementation.
- *  - All settlements go to the single configured account.
- *  - Multi-merchant settlement requires Paystack subaccounts (future work).
+ *  - A Paystack subaccount is linked to each merchant store.
+ *  - Transactions pass that store's subaccount to Paystack for split settlement.
+ *  - The current default platform percentage is zero; the merchant bears provider fees.
  *
  * Test mode:
  *  - Use PAYSTACK_SECRET_KEY=sk_test_... to use Paystack test mode.
@@ -52,8 +51,23 @@ export interface PaystackWebhookEvent {
     currency: string;
     paid_at: string | null;
     id: number;
+    subaccount_code?: string | null;
     [key: string]: unknown;
   };
+}
+
+export interface PaystackBank {
+  name: string;
+  code: string;
+}
+
+export interface PaystackPayoutAccountInput {
+  storeId: string;
+  businessName: string;
+  contactEmail: string;
+  accountHolderName: string;
+  bankCode: string;
+  accountNumber: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -81,7 +95,7 @@ function isConfigured(): boolean {
 // ---------------------------------------------------------------------------
 
 async function paystackRequest<T>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT',
   path: string,
   body?: Record<string, unknown>,
 ): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
@@ -110,22 +124,93 @@ async function paystackRequest<T>(
     const json = (await response.json()) as { status: boolean; message: string; data: T };
 
     if (!response.ok || !json.status) {
-      // Paystack error messages are safe to log internally (no secrets)
-      console.error('[paystack] request failed:', path, json.message);
-      return { ok: false, error: json.message ?? `HTTP ${response.status}` };
+      // Never log query values or provider messages: account-resolution paths
+      // contain bank account numbers and provider text is outside our control.
+      console.error('[paystack] request failed:', path.split('?')[0], response.status);
+      return { ok: false, error: 'Payment provider request failed.' };
     }
 
     return { ok: true, data: json.data };
   } catch (err) {
     clearTimeout(timeout);
-    const msg = err instanceof Error ? err.message : 'Unknown error';
-    if (msg.includes('abort') || msg.includes('AbortError')) {
-      console.error('[paystack] request timed out:', path);
+    const errorName = err instanceof Error ? err.name : 'UnknownError';
+    if (errorName === 'AbortError') {
+      console.error('[paystack] request timed out:', path.split('?')[0]);
       return { ok: false, error: 'Payment provider request timed out. Please try again.' };
     }
-    console.error('[paystack] request error:', path, msg);
+    console.error('[paystack] request error:', path.split('?')[0], errorName);
     return { ok: false, error: 'Could not reach payment provider. Please try again.' };
   }
+}
+
+export async function listPaystackBanks(): Promise<PaystackBank[]> {
+  const result = await paystackRequest<Array<{ name: string; code: string; active?: boolean; is_deleted?: boolean }>>(
+    'GET',
+    '/bank?country=nigeria&perPage=100',
+  );
+  if (!result.ok) throw new Error(result.error);
+  return result.data
+    .filter((bank) => bank.active !== false && bank.is_deleted !== true)
+    .map(({ name, code }) => ({ name, code }));
+}
+
+export async function resolvePaystackBankAccount(
+  accountNumber: string,
+  bankCode: string,
+): Promise<{ accountName: string }> {
+  const query = new URLSearchParams({ account_number: accountNumber, bank_code: bankCode });
+  const result = await paystackRequest<{ account_name: string }>('GET', `/bank/resolve?${query.toString()}`);
+  if (!result.ok) throw new Error(result.error);
+  if (typeof result.data.account_name !== 'string' || result.data.account_name.trim().length === 0) {
+    throw new Error('Payment provider could not verify the bank account.');
+  }
+  return { accountName: result.data.account_name.trim() };
+}
+
+export async function createPaystackSubaccount(input: PaystackPayoutAccountInput): Promise<string> {
+  const result = await paystackRequest<{
+    subaccount_code: string;
+    account_name?: string;
+    active?: boolean;
+  }>('POST', '/subaccount', {
+    business_name: input.businessName,
+    settlement_bank: input.bankCode,
+    account_number: input.accountNumber,
+    // This platform currently keeps no percentage of merchant sales.
+    percentage_charge: 0,
+    primary_contact_email: input.contactEmail,
+    primary_contact_name: input.accountHolderName,
+    metadata: JSON.stringify({ custom_fields: [{ display_name: 'Quedger Store ID', variable_name: 'quedger_store_id', value: input.storeId }] }),
+  });
+  if (!result.ok) throw new Error(result.error);
+  if (!/^ACCT_[A-Za-z0-9]+$/.test(result.data.subaccount_code) || result.data.active === false) {
+    throw new Error('Payment provider did not return an active payout account.');
+  }
+  if (
+    result.data.account_name &&
+    normalizeAccountName(result.data.account_name) !== normalizeAccountName(input.accountHolderName)
+  ) {
+    await deactivatePaystackSubaccount(result.data.subaccount_code);
+    throw new Error('The verified bank account name changed. Confirm your account details and try again.');
+  }
+  return result.data.subaccount_code;
+}
+
+export async function deactivatePaystackSubaccount(code: string): Promise<void> {
+  const result = await paystackRequest<{ active: boolean }>('PUT', `/subaccount/${encodeURIComponent(code)}`, { active: false });
+  if (!result.ok) console.error('[paystack] could not deactivate a mismatched subaccount');
+}
+
+export async function isPaystackSubaccountReady(code: string): Promise<boolean> {
+  const result = await paystackRequest<{ active: boolean | number; is_verified: boolean }>(
+    'GET',
+    `/subaccount/${encodeURIComponent(code)}`,
+  );
+  return result.ok && (result.data.active === true || result.data.active === 1) && result.data.is_verified === true;
+}
+
+function normalizeAccountName(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLocaleUpperCase('en-NG');
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +232,7 @@ export async function initializePaystackPayment(
   currency: string,
   customerEmail: string,
   callbackUrl: string,
+  subaccountCode?: string | null,
 ): Promise<PaystackInitializeResult> {
   if (!isConfigured()) {
     throw new Error('Paystack is not configured. Set PAYSTACK_SECRET_KEY in environment.');
@@ -167,6 +253,7 @@ export async function initializePaystackPayment(
     email: customerEmail,
     reference: paystackReference,
     callback_url: callbackUrl,
+    ...(subaccountCode ? { subaccount: subaccountCode, bearer: 'subaccount' } : {}),
     metadata: {
       // Safe metadata — no secrets
       payment_token: paymentToken,
@@ -238,16 +325,53 @@ export async function verifyPaystackPayment(
 // ---------------------------------------------------------------------------
 
 /**
- * Verify a Paystack webhook signature using HMAC-SHA512.
- *
- * Paystack signs the raw request body with the secret key.
- * We must use the RAW body bytes (not parsed JSON) to compute the HMAC.
- *
- * @param rawBody     - raw request body as Buffer
- * @param signature   - value of x-paystack-signature header
- * @returns true if valid, false otherwise
+ * Verify the current timestamped Paystack-Signature header or the legacy
+ * x-paystack-signature header. Both signatures are checked over raw body bytes.
  */
-export function verifyPaystackWebhookSignature(rawBody: Buffer, signature: string): boolean {
+export function verifyPaystackWebhookSignature(
+  rawBody: Buffer,
+  signature: string,
+  format: 'current' | 'legacy' = 'legacy',
+  webhookSecret: string | null = config.paystackWebhookSecret,
+): boolean {
+  if (format === 'current') {
+    const signingSecret = webhookSecret;
+    if (!signingSecret?.startsWith('whsec_')) return false;
+
+    const fields = new Map<string, string[]>();
+    for (const part of signature.split(',')) {
+      const separator = part.indexOf('=');
+      if (separator < 1) continue;
+      const name = part.slice(0, separator).trim();
+      const value = part.slice(separator + 1).trim();
+      const values = fields.get(name) ?? [];
+      values.push(value);
+      fields.set(name, values);
+    }
+
+    const timestampText = fields.get('t')?.[0];
+    if (!timestampText || !/^\d{1,12}$/.test(timestampText)) return false;
+    const timestamp = Number(timestampText);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false;
+
+    const expected = crypto
+      .createHmac('sha512', signingSecret)
+      .update(`${timestampText}.`, 'utf8')
+      .update(rawBody)
+      .digest();
+
+    for (const value of fields.get('v1') ?? []) {
+      const signatureSeparator = value.indexOf(':');
+      if (signatureSeparator < 1) continue;
+      const candidateHex = value.slice(signatureSeparator + 1);
+      if (!/^[0-9a-f]{128}$/.test(candidateHex)) continue;
+      const candidate = Buffer.from(candidateHex, 'hex');
+      if (candidate.length === expected.length && crypto.timingSafeEqual(expected, candidate)) return true;
+    }
+    return false;
+  }
+
   const secretKey = getSecretKey();
   if (typeof secretKey !== 'string' || !isPaystackTestKey(secretKey)) return false;
 
@@ -255,10 +379,12 @@ export function verifyPaystackWebhookSignature(rawBody: Buffer, signature: strin
     const expected = crypto
       .createHmac('sha512', secretKey)
       .update(rawBody)
-      .digest('hex');
+      .digest();
 
     // Constant-time comparison to prevent timing attacks
-    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+    if (!/^[0-9a-f]{128}$/.test(signature)) return false;
+    const candidate = Buffer.from(signature, 'hex');
+    return candidate.length === expected.length && crypto.timingSafeEqual(expected, candidate);
   } catch {
     return false;
   }
@@ -307,8 +433,10 @@ export async function processPaystackWebhook(event: PaystackWebhookEvent): Promi
       currency: string;
       payment_token: string;
       expires_at: string | null;
+      paystack_subaccount_code: string | null;
     }>(
-      `SELECT id, order_id, store_id, status, amount_cents, currency, payment_token, expires_at
+      `SELECT id, order_id, store_id, status, amount_cents, currency, payment_token,
+              expires_at, paystack_subaccount_code
        FROM transactions
        WHERE paystack_reference = $1
        FOR UPDATE`,
@@ -322,6 +450,15 @@ export async function processPaystackWebhook(event: PaystackWebhookEvent): Promi
     }
 
     const txn = txnResult.rows[0]!;
+
+    if (
+      config.paystackSubaccountsRequired &&
+      (!txn.paystack_subaccount_code || event.data.subaccount_code !== txn.paystack_subaccount_code)
+    ) {
+      console.error('[webhook] subaccount mismatch for transaction:', txn.id);
+      await client.query('ROLLBACK');
+      return;
+    }
 
     // Idempotency: already processed
     if (txn.status === 'paid') {
