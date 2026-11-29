@@ -22,6 +22,8 @@ import cors from 'cors';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
 import cookieParser from 'cookie-parser';
+import hpp from 'hpp';
+import { pinoHttp } from 'pino-http';
 import { config } from './config.js';
 import { healthRouter } from './routes/health.js';
 import { apiRouter } from './routes/api.js';
@@ -40,6 +42,20 @@ export function createApp(): express.Application {
   if (config.env === 'production') {
     app.set('trust proxy', 1);
   }
+
+  // Request logs deliberately omit URLs, headers, bodies, and client IPs so
+  // payment tokens, cookies, and personal data do not land in application logs.
+  app.use(
+    pinoHttp({
+      serializers: {
+        req: (req) => ({ id: req.id, method: req.method }),
+        res: (res) => ({ statusCode: res.statusCode }),
+      },
+      customSuccessMessage: (req, res) => `${req.method} completed with ${res.statusCode}`,
+      customErrorMessage: (req, res) => `${req.method} failed with ${res.statusCode}`,
+      customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
+    }),
+  );
 
   // Production traffic must arrive over TLS. When TLS terminates at a trusted
   // reverse proxy, Express uses the forwarded protocol from that proxy (trust
@@ -133,6 +149,14 @@ export function createApp(): express.Application {
 
   app.use(express.json({ limit: '100kb' }));
   app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+
+  // Remove duplicate query/body parameters on ordinary routes. Preserve the
+  // raw, signature-verified Paystack webhook body unchanged.
+  const preventParameterPollution = hpp();
+  app.use((req, res, next) => {
+    if (req.path === '/api/webhooks/paystack') return next();
+    return preventParameterPollution(req, res, next);
+  });
 
   // -------------------------------------------------------------------------
   // Global rate limit — additional per-route limits applied where needed

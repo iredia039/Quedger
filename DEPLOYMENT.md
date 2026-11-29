@@ -1,6 +1,6 @@
 # Deployment Guide
 
-Quedger has a Vercel multi-service configuration (`vercel.json`) and a Render backend Blueprint (`render.yaml`). Use either Vercel Services for the frontend and API on one domain or Vercel for the frontend with Render for the API. This guide prepares a **sandbox deployment**. It does not certify the application for production financial use or enable real payments.
+Quedger has a Vercel frontend configuration (`packages/frontend/vercel.json`) and a Render backend Blueprint (`render.yaml`). This guide prepares a **sandbox deployment**. It does not certify the application for production financial use or enable real payments.
 
 ## Before deploying
 
@@ -12,28 +12,15 @@ Quedger has a Vercel multi-service configuration (`vercel.json`) and a Render ba
 - Paystack settlement follows the provider's settlement schedule; it is not an instant payout at the moment a charge succeeds. Paystack may hold a new subaccount's first settlement until manual verification. Quedger blocks checkout until Paystack reports the subaccount active and verified.
 - Review the outstanding release blockers below before exposing a deployment to customers.
 
-## Vercel multi-service project
+## Vercel frontend
 
-`vercel.json` defines two services. Vercel Services are currently in Beta. The `backend` Express service receives `/api/*` and `/health`; the `frontend` Vite service receives all other paths. Both are public only through those top-level rewrites, on the same project domain. Vercel preserves the original request path when routing to a service, so Express continues to receive `/api/...` and `/health` unchanged. The existing React client uses relative `/api` and `/health` requests when `VITE_API_URL` is unset.
+1. Import the repository into Vercel and set **Root Directory** to `packages/frontend`, **Framework Preset** to Vite, and **Output Directory** to `dist` with the override enabled. The matching `packages/frontend/vercel.json` provides the monorepo install/build commands, SPA fallback, API proxy, and security headers.
+2. Replace `YOUR_BACKEND_URL` in the `/api/(.*)` rewrite with the backend hostname, without `https://` or a path (for example `quedger-api.onrender.com`). The rewrite sends browser API requests through the frontend origin to the backend. Do not deploy while the placeholder remains.
+3. Add the Vercel site's exact HTTPS origin to the backend `CORS_ORIGIN` and use secure session cookies appropriate for the proxy deployment. Set `PAYSTACK_CALLBACK_URL` to the backend's public HTTPS callback URL.
+4. `VITE_API_URL` can remain unset when the proxy rewrite is configured, because the frontend calls relative `/api` and `/health` paths. If you set it, it must be an absolute HTTPS backend origin. Never put secrets in `VITE_` variables.
+5. Use HTTPS preview and production domains. Avoid sharing preview deployments containing real customer data.
 
-There are no service bindings in this configuration. The Vite app is static and makes browser requests to the same-domain public `/api` routes; it has no server-side service runtime to make a private bound call. The backend calls PostgreSQL and external Paystack/OpenRouter APIs, not another Vercel service. If a future service-to-service call is added, declare a caller-side binding and use its injected variable from function runtime code.
-
-1. Import the repository root as one Vercel project. Keep the project root at the directory containing `vercel.json`; the service roots and workspace build commands are configured in that file.
-2. Add backend environment values in Vercel project settings: `NODE_ENV=production`, `DATABASE_URL`, `DB_SSL=true`, a bounded `DB_POOL_MAX` sized against your database plan and Vercel instance count, `SESSION_SECRET`, `CORS_ORIGIN` set to the exact production HTTPS project/custom-domain origin, `CROSS_ORIGIN_COOKIES=false` for the same-origin frontend/API, and `PAYSTACK_CALLBACK_URL` set to `https://<project-domain>/api/checkout/paystack/callback`. Add `PAYSTACK_SECRET_KEY` only as a test key; live keys are rejected. `PAYSTACK_SUBACCOUNTS_REQUIRED` is always true in production. `VERCEL_URL` is injected by Vercel and is not a manually configured binding.
-3. Configure the database URL for a remote TLS PostgreSQL service and test connectivity. Prefer the database provider's pooled connection endpoint for function-based workloads and size `DB_POOL_MAX` so `instances × pool size` stays within the database connection budget. Do not expose migration credentials to the running Vercel service. Vercel Services config has no release migration command, so run `pnpm db:migrate` from a controlled one-off CI/release environment with `MIGRATION_DATABASE_URL` and the required other config set, before directing traffic to a version that needs the migration.
-4. The Vercel project origin and each deployment's `VERCEL_URL` are allowed by the backend CORS check. This supports the stable production origin and that deployment's preview URL without a wildcard CORS policy. Custom domains still need to be included in `CORS_ORIGIN`.
-5. Set optional `AI_API_KEY`/`AI_MODEL` only if the assistant should call the provider; the deterministic fallback works without an API key.
-
-`pnpm build` and JSON parsing passed for this configuration, but a Vercel Services deployment has not been run from this repository. The Vercel CLI could not be installed for local schema/build validation because npm registry downloads were repeatedly slow. Backend function packaging, PostgreSQL driver/session behavior in Vercel Functions, external database TLS, and migration procedure must be verified in a Vercel preview deployment before production traffic.
-
-## Vercel frontend with Render backend
-
-1. Import the repository with the project root at the repository root. `vercel.json` defines the workspace build command, static output, SPA rewrite, and security headers.
-2. Set the build environment variable `VITE_API_URL` to the backend's public HTTPS origin, with no path or trailing slash (for example, `https://api.example.com`). This is public configuration embedded in the bundle; never put secrets in a `VITE_` variable.
-3. Add the Vercel site's exact HTTPS origin to the backend `CORS_ORIGIN` value.
-4. Use HTTPS preview and production domains. Avoid sharing preview deployments containing real customer data.
-
-The frontend build no longer publishes JavaScript source maps. Theme initialization is loaded from a same-origin static script so the configured script CSP does not need `unsafe-inline`.
+The frontend build no longer publishes JavaScript source maps. Theme initialization is loaded from a same-origin static script so the configured script CSP does not need `unsafe-inline`. The standalone Vercel config has not been deployed from this environment; verify its external rewrite after setting the real backend hostname.
 
 ## Render backend
 
@@ -58,7 +45,7 @@ Set these values in the backend service environment (not in frontend build setti
 | `DB_POOL_MAX` | Blueprint defaults to 5; keep total connections within the database limit across all instances and migration jobs |
 | `SESSION_SECRET` | Unique random value of at least 32 characters; generate with `openssl rand -base64 48` |
 | `CORS_ORIGIN` | Exact HTTPS frontend origin(s), comma-separated, no paths |
-| `CROSS_ORIGIN_COOKIES` | `true` for the separate Vercel frontend and Render API; `false` for the same-origin Vercel multi-service deployment |
+| `CROSS_ORIGIN_COOKIES` | `true` when the browser calls the Render API directly from a separate Vercel origin; `false` when `/api` is proxied through the Vercel frontend origin |
 | `PAYSTACK_CALLBACK_URL` | `https://<render-api-host>/api/checkout/paystack/callback` |
 | `PAYSTACK_SECRET_KEY` | Test secret key (`sk_test_...`) required for merchant subaccount onboarding and checkout; live keys are rejected |
 | `PAYSTACK_SUBACCOUNTS_REQUIRED` | `true` in production (default); set `true` in test environments to exercise merchant bank onboarding |
@@ -130,3 +117,11 @@ No external Vercel/Railway deployment, production database TLS handshake, domain
 - A production-mode local probe confirmed plain HTTP application routes return `426 HTTPS_REQUIRED`, while `/health` remains probeable and returns `503` when the configured database is unreachable. The health route runs before CORS and database-backed session middleware so it can report database readiness reliably.
 - Frontend tests passed (45 tests). Backend tests were attempted using synthetic local database credentials but could not run successfully because the configured local PostgreSQL server rejected those credentials (159 failures; 52 passed). No existing database credentials were inspected or changed.
 - No Render Blueprint sync/deploy, Render PostgreSQL TLS connection, real migration, frontend domain/CORS handshake, Paystack subaccount or webhook, or backup/restore was performed. Those must be checked in the Render account before treating the service as deployable.
+
+## Vercel static frontend and backend middleware checks (2026-11-29)
+
+- The Vercel project root config is `packages/frontend/vercel.json`; it keeps the prior security headers unchanged, builds the pnpm workspace, publishes `dist`, proxies `/api/*`, and falls back to `index.html`. Replace `YOUR_BACKEND_URL` before deployment.
+- `pnpm build` from `packages/frontend` passed and produced `dist/index.html`. `pnpm --filter @quedger/backend build` passed. `git diff --check` passed, and the only Vercel config under `packages/` is `packages/frontend/vercel.json`.
+- Backend controls are wired with Helmet, CORS, express-rate-limit, express-slow-down, Joi registration validation, Argon2id, server-side cookie sessions, cookie-parser, dotenv, HPP, CSRF protection, parameterized `pg` queries, and Pino HTTP logging. JWT is not installed because authentication uses server-side sessions. Request logs omit URLs, headers, bodies, and client IPs.
+- `pnpm audit --prod` reported no known vulnerabilities after pinning the transitive Zod peer used by OpenAI to patched `4.6.7`. `npm audit` could not run because this pnpm workspace has no npm package-lock; no npm lockfile was created.
+- No Vercel deployment or external API proxy check was performed. Recheck the rewrite, session cookies, CORS, and callback URL in a Vercel preview after setting the real backend hostname.

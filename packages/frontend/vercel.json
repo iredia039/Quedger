@@ -1,38 +1,16 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "services": {
-    "backend": {
-      "root": "packages/backend",
-      "framework": "express",
-      "installCommand": "corepack enable && corepack prepare pnpm@10 --activate && pnpm install --frozen-lockfile",
-      "buildCommand": "pnpm --filter @quedger/shared build && pnpm --filter @quedger/backend build"
-    },
-    "frontend": {
-      "root": "packages/frontend",
-      "framework": "vite",
-      "installCommand": "corepack enable && corepack prepare pnpm@10 --activate && pnpm install --frozen-lockfile",
-      "buildCommand": "pnpm --filter @quedger/shared build && pnpm --filter @quedger/frontend build",
-      "outputDirectory": "dist"
-    }
-  },
+  "installCommand": "cd ../.. && corepack enable && corepack prepare pnpm@10 --activate && pnpm install --frozen-lockfile",
+  "buildCommand": "cd ../.. && pnpm --filter @quedger/shared build && pnpm --filter @quedger/frontend build",
+  "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/health",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
       "source": "/api/(.*)",
-      "destination": {
-        "service": "backend"
-      }
+      "destination": "https://YOUR_BACKEND_URL/api/$1"
     },
     {
       "source": "/(.*)",
-      "destination": {
-        "service": "frontend"
-      }
+      "destination": "/index.html"
     }
   ],
   "headers": [

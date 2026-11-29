@@ -4,7 +4,7 @@ A fintech-style demonstration merchant management and point-of-sale platform. Qu
 
 > **Demo disclaimer:** All payments use Paystack sandbox/test mode. Quedger does not process real money, transfer real funds, or connect to a live payment provider. It is not certified or ready for production financial use without a separate security review, production Paystack configuration, and regulatory assessment.
 
-Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). Vercel supports a two-service, same-domain frontend/API deployment; Render remains an alternative backend host. These manifests prepare sandbox hosting and do not make Quedger production-ready.
+Deployment configuration and release blockers are documented in [DEPLOYMENT.md](DEPLOYMENT.md). The Vercel project is configured as a static frontend with a rewrite to the backend API; Render remains the documented backend host. These manifests prepare sandbox hosting and do not make Quedger production-ready.
 
 ---
 
@@ -452,10 +452,10 @@ pnpm dev
 | `NODE_ENV` | — | `development` / `test` / `production` |
 | `PORT` | — | Backend port (default: `3001`) |
 | `CORS_ORIGIN` | — | Allowed frontend origin (default: `http://localhost:5173`) |
-| `CROSS_ORIGIN_COOKIES` | — | Set true for separate HTTPS frontend/API origins; leave false for the same-origin Vercel multi-service deployment |
+| `CROSS_ORIGIN_COOKIES` | — | Set true when the browser calls a separate HTTPS API origin directly; leave false when Vercel proxies `/api` through the frontend origin |
 | `DB_SSL` | — | `true` to require TLS (required in production) |
 | `DB_POOL_MAX` | — | Maximum PostgreSQL connections per backend instance (default: `10`) |
-| `VITE_API_URL` | Frontend build | Optional public HTTPS API origin for separate frontend/backend hosts; omit it for same-origin Vercel Services so the app uses `/api` and `/health` rewrites. Never put secrets in `VITE_` variables. |
+| `VITE_API_URL` | Frontend build | Optional public HTTPS API origin for direct frontend/backend requests. Leave unset when Vercel proxies `/api` to the backend. Never put secrets in `VITE_` variables. |
 | `SESSION_COOKIE_NAME` | — | Cookie name (default: `quedger.sid`) |
 | `SESSION_MAX_AGE` | — | Session lifetime in seconds (default: `86400`) |
 | `LOG_LEVEL` | — | `trace` / `debug` / `info` / `warn` / `error` |
@@ -665,7 +665,7 @@ pnpm test                    # All workspaces
 pnpm --filter @quedger/backend test   # Backend only, run serially (database-backed suites)
 pnpm --filter @quedger/frontend test  # Frontend only
 pnpm lint                    # Requires ESLint; it is not currently installed in the workspace
-VITE_API_URL=https://api.example.com pnpm build # Set only when the frontend and API use separate origins
+VITE_API_URL=https://api.example.com pnpm build # Set only when the browser calls a separate API origin directly
 ```
 
 ### Historical Day 9 test snapshot

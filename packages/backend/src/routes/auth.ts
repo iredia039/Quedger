@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { slowDown } from 'express-slow-down';
 import crypto from 'node:crypto';
+import Joi from 'joi';
 import { getClient, query } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { loadUser, optionalLoadUser } from '../auth/middleware.js';
@@ -35,6 +37,14 @@ const authLimiter = rateLimit({
   },
 });
 
+const authSlowDown = slowDown({
+  windowMs: 15 * 60 * 1000,
+  delayAfter: 5,
+  delayMs: (used) => Math.min((used - 5) * 250, 2_000),
+  maxDelayMs: 2_000,
+  skip: () => config.env === 'test',
+});
+
 
 // Validation helpers
 
@@ -44,6 +54,28 @@ const PASSWORD_MAX = 128;
 const STORE_NAME_MIN = 1;
 const STORE_NAME_MAX = 120;
 const STORE_SLUG_MAX = 80;
+
+const storeNameMessage = `Store name must be between ${STORE_NAME_MIN} and ${STORE_NAME_MAX} characters.`;
+const registerInputSchema = Joi.object({
+  email: Joi.string().max(EMAIL_MAX).custom((value, helpers) =>
+    isValidEmail(value) ? value : helpers.error('string.email'),
+  ).messages({ 'string.email': 'A valid email address is required.' }).required(),
+  password: Joi.string().min(PASSWORD_MIN).max(PASSWORD_MAX).required()
+    .messages({
+      'string.min': `Password must be at least ${PASSWORD_MIN} characters.`,
+      'string.max': `Password must be at most ${PASSWORD_MAX} characters.`,
+    }),
+  storeName: Joi.string().max(STORE_NAME_MAX).custom((value, helpers) =>
+    value.trim().length > 0 ? value : helpers.error('string.storeName'),
+  ).required().messages({
+    'string.max': storeNameMessage,
+    'string.storeName': storeNameMessage,
+  }),
+  bankCode: Joi.string(),
+  accountNumber: Joi.string(),
+  accountName: Joi.string().max(120),
+  payoutConsent: Joi.boolean(),
+}).unknown(false);
 
 function normalizeAccountName(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLocaleUpperCase('en-NG');
@@ -85,7 +117,7 @@ function regenerateSession(req: Request, userId: string): Promise<void> {
 // POST /api/auth/register
 // ---------------------------------------------------------------------------
 
-authRouter.get('/payout-setup', authLimiter, async (_req: Request, res: Response) => {
+authRouter.get('/payout-setup', authSlowDown, authLimiter, async (_req: Request, res: Response) => {
   if (!config.paystackSubaccountsRequired) {
     return res.status(200).json({ ok: true, data: { required: false, available: true, banks: [] } });
   }
@@ -102,37 +134,26 @@ authRouter.get('/payout-setup', authLimiter, async (_req: Request, res: Response
 
 authRouter.post(
   '/register',
+  authSlowDown,
   authLimiter,
   async (req: Request, res: Response) => {
     try {
-      const { email, password, storeName, bankCode, accountNumber, accountName, payoutConsent } = req.body as {
-        email?: unknown;
-        password?: unknown;
-        storeName?: unknown;
-        bankCode?: unknown;
-        accountNumber?: unknown;
-        accountName?: unknown;
-        payoutConsent?: unknown;
-      };
+      const { value, error } = registerInputSchema.validate(req.body, {
+        abortEarly: false,
+        convert: false,
+      });
+      if (error) {
+        const body: ApiError = {
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          message: error.details.map((detail) => detail.message).join(' '),
+        };
+        return res.status(400).json(body);
+      }
+      const { email, password, storeName, bankCode, accountNumber, accountName, payoutConsent } = value;
 
       // --- Validate input ---
       const errors: string[] = [];
-
-      if (!isValidEmail(email)) {
-        errors.push('A valid email address is required.');
-      } else if ((email as string).length > EMAIL_MAX) {
-        errors.push(`Email must be at most ${EMAIL_MAX} characters.`);
-      }
-
-      if (typeof password !== 'string' || password.length < PASSWORD_MIN) {
-        errors.push(`Password must be at least ${PASSWORD_MIN} characters.`);
-      } else if (password.length > PASSWORD_MAX) {
-        errors.push(`Password must be at most ${PASSWORD_MAX} characters.`);
-      }
-
-      if (!isNonEmptyString(storeName, STORE_NAME_MAX)) {
-        errors.push(`Store name must be between ${STORE_NAME_MIN} and ${STORE_NAME_MAX} characters.`);
-      }
 
       if (config.paystackSubaccountsRequired) {
         if (typeof bankCode !== 'string' || !/^\d{2,10}$/.test(bankCode)) {
@@ -304,6 +325,7 @@ authRouter.post(
 
 authRouter.post(
   '/login',
+  authSlowDown,
   authLimiter,
   async (req: Request, res: Response) => {
     try {
