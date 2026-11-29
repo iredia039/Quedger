@@ -416,6 +416,12 @@ New local setup uses `quedger_dev` and `quedger_app`. Existing installations sho
 # Leave PAYSTACK_SECRET_KEY blank unless using Paystack test credentials.
 ```
 
+### Neon PostgreSQL
+
+Quedger uses the existing `pg` connection pool with Neon's standard PostgreSQL connection strings; no ORM or Neon-specific query driver is needed. For hosted app traffic, set `DATABASE_URL` to Neon's pooled URL (`-pooler` hostname) and `DB_SSL=true`. Neon CLI writes the direct connection as `DATABASE_URL_UNPOOLED`; the migration runner uses that for schema changes, unless the separately privileged `MIGRATION_DATABASE_URL` is set. Keep both URLs server-side and out of Git. The root `.env` is the CLI's default destination when it already exists; otherwise Neon uses `.env.local`.
+
+After linking and deploying the Neon Postgres service, apply the existing versioned schema with `pnpm db:migrate` before starting the backend. See [DEPLOYMENT.md](DEPLOYMENT.md) for the hosted database role, backup, and migration requirements.
+
 ### 4. Run database migrations
 
 ```bash
