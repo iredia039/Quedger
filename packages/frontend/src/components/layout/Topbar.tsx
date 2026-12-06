@@ -100,7 +100,7 @@ export function Topbar({ onMenuClick, sidebarOpen }: TopbarProps) {
 
   return (
     <>
-    <header className="app-topbar sticky top-0 z-10 flex h-16 items-center gap-4 border-b border-border bg-white dark:bg-slate-900 dark:border-slate-700 px-4 lg:px-6">
+    <header className="app-topbar sticky top-0 z-10 flex h-topbar shrink-0 items-center gap-3 border-b border-border bg-white px-4 lg:px-6 dark:bg-slate-900 dark:border-slate-800">
       <button
         type="button"
         className="btn-ghost -ml-1 p-2 lg:hidden"
@@ -114,10 +114,11 @@ export function Topbar({ onMenuClick, sidebarOpen }: TopbarProps) {
         </svg>
       </button>
 
-      <div className="ml-auto flex items-center gap-2">
-        <button type="button" className="btn-secondary px-3 py-2" onClick={openSearch} aria-label="Search Quedger pages, tools, and products">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-4 w-4"><circle cx="11" cy="11" r="7" /><path strokeLinecap="round" d="m16 16 4 4" /></svg>
-          <span className="hidden sm:inline">Search</span><kbd className="hidden lg:inline text-xs text-slate-400">Ctrl K</kbd>
+      <div className="ml-auto flex items-center gap-1.5">
+        <button type="button" className="btn-secondary h-ctrl-md px-3 text-sm" onClick={openSearch} aria-label="Search Quedger pages, tools, and products">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-4 w-4 shrink-0"><circle cx="11" cy="11" r="7" /><path strokeLinecap="round" d="m16 16 4 4" /></svg>
+          <span className="hidden sm:inline">Search</span>
+          <kbd className="hidden lg:inline text-xs text-slate-400 font-sans ml-1">Ctrl K</kbd>
         </button>
         <ThemeToggle />
 
@@ -140,15 +141,15 @@ export function Topbar({ onMenuClick, sidebarOpen }: TopbarProps) {
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-56 rounded-lg border border-border dark:border-slate-700 bg-white dark:bg-slate-800 py-1 shadow-card-hover" role="menu">
-              <div className="border-b border-border dark:border-slate-700 px-4 py-2">
+            <div className="absolute right-0 top-full mt-2 w-56 rounded-lg border border-border dark:border-slate-800 bg-white dark:bg-slate-900 py-1 shadow-card-hover" role="menu">
+              <div className="border-b border-border dark:border-slate-800 px-4 py-2.5">
                 <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">{user?.email}</p>
-                <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.storeName ?? 'No store'}</p>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400 mt-0.5">{user?.storeName ?? 'No store'}</p>
               </div>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-2 px-4 py-2 text-sm text-slate-700 dark:text-slate-300 hover:bg-surface-raised dark:hover:bg-slate-700"
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-slate-700 dark:text-slate-300 hover:bg-surface-raised dark:hover:bg-slate-800 rounded-b-lg"
                 role="menuitem"
               >
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="h-4 w-4">

@@ -41,10 +41,13 @@ export function AppLayout() {
         <main
           ref={mainRef}
           id="main-content"
-          className="flex-1 overflow-y-auto p-4 lg:p-6"
+          className="flex-1 overflow-y-auto"
           tabIndex={-1}
         >
-          <Outlet />
+          {/* Content wrapper — constrained width, consistent page padding */}
+          <div className="mx-auto w-full max-w-screen-xl px-4 py-5 lg:px-8 lg:py-6">
+            <Outlet />
+          </div>
         </main>
       </div>
       <div className="scroll-progress" aria-hidden="true" style={{ width: `${scrollProgress}%` }} />
