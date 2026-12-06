@@ -344,6 +344,7 @@ export function ProductsPage() {
                           type="button"
                           className="btn-ghost px-2.5 py-1 text-xs"
                           onClick={() => openEdit(p)}
+                          aria-label={`Edit ${p.name}`}
                         >
                           Edit
                         </button>
@@ -352,6 +353,7 @@ export function ProductsPage() {
                             type="button"
                             className="btn-ghost px-2.5 py-1 text-xs text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20"
                             onClick={() => setArchiveTarget(p)}
+                            aria-label={`Archive ${p.name}`}
                           >
                             Archive
                           </button>
