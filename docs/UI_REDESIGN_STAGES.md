@@ -64,3 +64,55 @@ Result:  (empty — zero backend/shared changes)
 ---
 
 *Stages 2–6 will be appended below as they are completed.*
+
+---
+
+## Stage 2 — Dashboard and Products pages redesign
+
+**Completed:** 2026-12-06
+**Commit:** `df4182b`
+**Status:** ✅ Done
+
+### Objective
+
+Apply the new design token classes from Stage 1 to the Dashboard and Products pages (and their sub-components), making them visually match the Figma redesign. No API calls, business logic, payment handling, or backend code was changed.
+
+### Files changed
+
+| File | Summary of change |
+|---|---|
+| `packages/frontend/src/pages/DashboardPage.tsx` | `page-header`/`page-title`/`page-subtitle` heading; 4-column metric grid using `metric-card`/`metric-label`/`metric-value`/`metric-note`; 3-column quick actions; `card-flush` recent orders with `table` CSS class; `alert-error` for error state; `h1` instead of `h2` |
+| `packages/frontend/src/components/analytics/SalesAnalyticsPanel.tsx` | Summary cards use `metric-card`; chart container uses `card`; product performance tables use `card-flush` + `table`; daily breakdown uses `table`; `alert-error` for error state; tighter preset button gap |
+| `packages/frontend/src/components/inventory/InventoryAlertsSection.tsx` | Alert chips use `metric-card` with per-severity colour variants; `table-wrapper`/`table` for the alerts table; `alert-error` for error state; section header with "Review products" button link |
+| `packages/frontend/src/components/inventory/RestockRecommendationsSection.tsx` | `table-wrapper`/`table` for recommendations table; `alert-error` for error state; `EmptyState` for empty; reliability warning preserved |
+| `packages/frontend/src/pages/ProductsPage.tsx` | `page-header` with `h1`; 3-column summary chips (total / low stock / out of stock) using `metric-card`; search bar with SVG icon prefix; `select` CSS class on dropdowns; `table-wrapper`/`table` for product table; `alert-error` in create/edit/delete modals; low-stock and out-of-stock inline badges |
+
+### Design decisions
+
+- **Summary chips on Products page:** Total shown, Low stock, and Out of stock counts are derived from the currently loaded page of products (not a separate API call), consistent with the existing product list data.
+- **`card-flush` for tables:** Tables that manage their own overflow/padding use `card-flush` (rounded border, no padding) rather than `card` (with `p-6`), so table rows reach the edges cleanly.
+- **`table` CSS class:** The `table` class defined in Stage 1's `global.css` applies consistent `th`/`td` padding, header background, and row hover — no inline Tailwind needed on each cell.
+- **`metric-card` for alert chips:** Reuses the same metric card primitive used on the dashboard, keeping visual weight consistent.
+- **No new API calls:** The Products page summary counts are computed from the already-loaded `products` array — no extra request was added.
+
+### Verification
+
+```
+Command: pnpm --filter @quedger/frontend test --run
+Result:  3 test files, 45/45 tests passed — no regressions
+
+Command: pnpm --filter @quedger/frontend build
+Result:  tsc --noEmit clean, 99 modules, build in ~4.7 s
+
+Command: git diff --stat HEAD -- packages/backend packages/shared
+Result:  (empty — zero backend/shared changes)
+
+Diff scope: 5 frontend files only —
+  DashboardPage.tsx, ProductsPage.tsx, SalesAnalyticsPanel.tsx,
+  InventoryAlertsSection.tsx, RestockRecommendationsSection.tsx
+```
+
+### Known limitations / follow-up
+
+- The Products page summary chips count only the current page of results, not the full catalogue total. A full-catalogue count would require an additional API call or a separate summary endpoint — not currently available. The `meta.total` value is used for the "Total shown" chip to reflect the filtered total.
+- The daily trend chart remains a pure CSS bar chart (no SVG/canvas library). It is accurate and accessible via `title` tooltips. A richer chart can be introduced in Stage 6 polish if the Figma warrants it.
