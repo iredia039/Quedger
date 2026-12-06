@@ -116,3 +116,43 @@ Diff scope: 5 frontend files only —
 
 - The Products page summary chips count only the current page of results, not the full catalogue total. A full-catalogue count would require an additional API call or a separate summary endpoint — not currently available. The `meta.total` value is used for the "Total shown" chip to reflect the filtered total.
 - The daily trend chart remains a pure CSS bar chart (no SVG/canvas library). It is accurate and accessible via `title` tooltips. A richer chart can be introduced in Stage 6 polish if the Figma warrants it.
+
+---
+
+## Stage 3 — Orders and Transactions pages redesign
+
+**Completed:** 2026-12-06
+**Commit:** `6936754`
+**Status:** ✅ Done
+
+### Objective
+
+Apply the Stage 1 design token classes to the Orders and Transactions pages. No API calls, business logic, payment handling, or backend code was changed. Order status and payment status remain strictly separate.
+
+### Files changed
+
+| File | Summary of change |
+|---|---|
+| `packages/frontend/src/pages/OrdersPage.tsx` | `page-header`/`page-title`/`page-subtitle`; icon-prefixed search bar; `alert-error` for error state; `table-wrapper`/`table` CSS classes; `EmptyState` component |
+| `packages/frontend/src/pages/TransactionsPage.tsx` | Same shell changes as Orders; added `alert-info` payment-status note explaining that payment status is set only by verified Paystack webhook events, never by browser redirects or QR scans |
+
+### Design decisions
+
+- **Payment-status note on Transactions:** The Figma spec says payment status must be clearly attributed to verified server-side events. The `alert-info` notice makes this visible in the UI without adding any new API surface.
+- **No status filter added:** The existing `api.orders.list` and `api.transactions.list` endpoints accept `search` but not a status filter parameter. No filter was invented; the search input works as before.
+- **Table layout:** Both pages now use the shared `table-wrapper`/`table` CSS classes, consistent with the Dashboard and Products pages.
+
+### Verification
+
+```
+Command: pnpm --filter @quedger/frontend test --run
+Result:  3 test files, 45/45 tests passed — no regressions
+
+Command: pnpm --filter @quedger/frontend build
+Result:  tsc --noEmit clean, 99 modules, build in ~3.6 s
+
+Command: git diff --stat HEAD -- packages/backend packages/shared
+Result:  (empty — zero backend/shared changes)
+
+Diff scope: 2 frontend files only — OrdersPage.tsx, TransactionsPage.tsx
+```
