@@ -46,9 +46,6 @@ export function OrdersPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Orders</h1>
-          <p className="page-subtitle">
-            Customer orders for your store. Order and payment status are tracked separately.
-          </p>
         </div>
       </div>
 

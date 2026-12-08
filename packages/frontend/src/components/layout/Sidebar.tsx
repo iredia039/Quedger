@@ -1,6 +1,7 @@
-import { NavLink } from 'react-router-dom';
-import { APP_NAME } from '@quedger/shared';
+import { NavLink, useNavigate } from 'react-router-dom';
 import { AiBotIcon } from '../ui/AiBotIcon.js';
+import { Logo } from '../ui/Logo.js';
+import { useAuth } from '../../lib/auth.tsx';
 
 interface NavItem {
   label: string;
@@ -76,9 +77,20 @@ const navItems: NavItem[] = [
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  onHelpOpen: () => void;
 }
 
-export function Sidebar({ isOpen, onClose }: SidebarProps) {
+export function Sidebar({ isOpen, onClose, onHelpOpen }: SidebarProps) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const initials = user?.email ? user.email.substring(0, 2).toUpperCase() : '??';
+
+  async function handleLogout() {
+    onClose();
+    await logout();
+    navigate('/login', { replace: true });
+  }
+
   return (
     <>
       {/* Mobile backdrop */}
@@ -108,18 +120,8 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         aria-label="Main navigation"
       >
         {/* ── Brand ── */}
-        <div className="flex h-topbar shrink-0 items-center gap-2.5 px-5 border-b border-border dark:border-nav-border-dark">
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 shrink-0"
-            aria-hidden="true"
-          >
-            <svg viewBox="0 0 24 24" fill="white" className="h-4 w-4">
-              <path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
-            </svg>
-          </div>
-          <span className="text-base font-semibold text-slate-900 dark:text-slate-100 tracking-tight">
-            {APP_NAME}
-          </span>
+        <div className="flex h-topbar shrink-0 items-center px-5 border-b border-border dark:border-nav-border-dark">
+          <Logo variant="wordmark" className="h-8 w-auto" />
         </div>
 
         {/* ── Navigation ── */}
@@ -141,12 +143,9 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                       'focus-visible:outline-none focus-visible:ring-2',
                       'focus-visible:ring-brand-500 focus-visible:ring-offset-1',
                       isActive
-                        ? // Active: pale blue background, brand text, left border accent
+                        ? // Active: tinted background and brand text
                           'bg-nav-active-bg text-nav-active-text' +
-                          ' dark:bg-nav-active-bg-dark dark:text-nav-active-text-dark' +
-                          ' before:absolute before:left-0 before:top-1/2 before:-translate-y-1/2' +
-                          ' before:h-5 before:w-0.5 before:rounded-full before:bg-brand-600' +
-                          ' dark:before:bg-brand-400'
+                          ' dark:bg-nav-active-bg-dark dark:text-nav-active-text-dark'
                         : // Inactive: muted text, subtle hover
                           'text-nav-text hover:bg-nav-hover-bg hover:text-slate-900' +
                           ' dark:text-nav-text-dark dark:hover:bg-nav-hover-bg-dark dark:hover:text-slate-100',
@@ -161,8 +160,45 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
           </ul>
         </nav>
 
-        {/* ── Footer spacer — leaves room for bottom-right FAB ── */}
-        <div className="h-16 shrink-0" aria-hidden="true" />
+        {/* ── Footer: Help + User profile ── */}
+        <div className="shrink-0 border-t border-border dark:border-nav-border-dark px-3 py-3 space-y-1">
+          {/* Help */}
+          <button
+            type="button"
+            onClick={() => { onClose(); onHelpOpen(); }}
+            className="relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-nav-text hover:bg-nav-hover-bg hover:text-slate-900 dark:text-nav-text-dark dark:hover:bg-nav-hover-bg-dark dark:hover:text-slate-100 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="w-5 h-5 shrink-0">
+              <circle cx="12" cy="12" r="10" />
+              <path strokeLinecap="round" strokeLinejoin="round" d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" />
+              <path strokeLinecap="round" d="M12 17h.01" />
+            </svg>
+            <span className="truncate">Help</span>
+          </button>
+
+          {/* User account */}
+          <div className="rounded-lg px-3 py-2.5">
+            <div className="flex items-center gap-3 mb-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 dark:bg-brand-900/60 text-xs font-semibold text-brand-700 dark:text-brand-300">
+                {initials}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">{user?.storeName ?? 'My Store'}</p>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { void handleLogout(); }}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-slate-600 dark:text-slate-400 hover:bg-surface-raised dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="h-4 w-4 shrink-0">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+              </svg>
+              Sign out
+            </button>
+          </div>
+        </div>
       </aside>
     </>
   );

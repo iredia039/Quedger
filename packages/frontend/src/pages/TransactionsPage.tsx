@@ -46,17 +46,7 @@ export function TransactionsPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Transactions</h1>
-          <p className="page-subtitle">
-            Verified payment records. Payment status is set by the backend from trusted Paystack events only.
-          </p>
         </div>
-      </div>
-
-      {/* ── Payment status notice ── */}
-      <div className="alert-info text-xs" role="note">
-        Payment status reflects the result of verified Paystack webhook events.
-        A transaction is only marked <strong>Paid</strong> after the backend confirms a valid payment —
-        browser redirects and QR scans are never used as proof of payment.
       </div>
 
       {/* ── Search bar ── */}
