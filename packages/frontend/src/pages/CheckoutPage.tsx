@@ -69,6 +69,11 @@ export function CheckoutPage() {
           <p className="page-subtitle">
             Share your store link so customers can browse, order, and pay.
           </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Payment status is determined exclusively by Paystack-verified webhook events processed
+            by the Quedger backend — never by a QR scan, browser redirect, or customer claim.
+            Paystack runs in test mode; no real funds move.
+          </p>
         </div>
       </div>
 

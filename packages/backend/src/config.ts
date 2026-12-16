@@ -69,6 +69,11 @@ export const config = {
   sessionCookieName: optional('SESSION_COOKIE_NAME', 'quedger.sid'),
   sessionMaxAge: optionalInt('SESSION_MAX_AGE', 86_400), // 24 hours in seconds
 
+  // Google sign-in — OAuth Client ID from Google Cloud Console (public value, not a secret).
+  // Must be the same Client ID the frontend uses (VITE_GOOGLE_CLIENT_ID). When unset,
+  // POST /api/auth/google responds with 503 and the rest of auth keeps working.
+  googleClientId: process.env['GOOGLE_CLIENT_ID']?.trim() || null,
+
   // Feature flags
   logLevel: optional('LOG_LEVEL', 'info'),
 

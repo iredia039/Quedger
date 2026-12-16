@@ -4,9 +4,10 @@ import { useAuth } from '../lib/auth.tsx';
 import { PasswordInput } from '../components/ui/PasswordInput.tsx';
 import { ThemeToggle } from '../components/ui/ThemeToggle.tsx';
 import { Logo } from '../components/ui/Logo.tsx';
+import { GoogleSignInButton } from '../components/ui/GoogleSignInButton.tsx';
 
 export function LoginPage() {
-  const { login, loading, error, clearError } = useAuth();
+  const { login, loginWithGoogle, loading, error, clearError } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const rawRedirect = (location.state as { from?: string })?.from ?? '/dashboard';
@@ -32,6 +33,12 @@ export function LoginPage() {
     clearError();
     if (!validate()) return;
     const ok = await login(email.trim(), password);
+    if (ok) navigate(redirect, { replace: true });
+  }
+
+  async function handleGoogle(credential: string) {
+    clearError();
+    const ok = await loginWithGoogle(credential);
     if (ok) navigate(redirect, { replace: true });
   }
 
@@ -94,6 +101,8 @@ export function LoginPage() {
               {loading ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
+
+          <GoogleSignInButton onCredential={handleGoogle} disabled={loading} />
 
           <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
             Don't have an account?{' '}

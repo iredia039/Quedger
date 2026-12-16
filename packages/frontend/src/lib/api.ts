@@ -222,6 +222,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       }),
+    google: (credential: string) =>
+      apiFetch<AuthSession>('/api/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ credential }),
+      }),
     logout: () => apiFetch<null>('/api/auth/logout', { method: 'POST' }),
     me: () => apiFetch<AuthMeResponse>('/api/auth/me'),
   },

@@ -155,6 +155,12 @@ export const api = {
       return ok({ user: MOCK_USER });
     },
 
+    google: async (_credential: string): Promise<ApiResponse<AuthSession>> => {
+      await delay(350);
+      mockLoggedIn = true;
+      return ok({ user: MOCK_USER });
+    },
+
     logout: async (): Promise<ApiResponse<null>> => {
       await delay(200);
       mockLoggedIn = false;

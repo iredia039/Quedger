@@ -7,6 +7,7 @@ import { getClient, query } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { loadUser, optionalLoadUser } from '../auth/middleware.js';
 import { config } from '../config.js';
+import { isGoogleSignInConfigured, verifyGoogleCredential } from '../services/googleAuthService.js';
 import {
   createPaystackSubaccount,
   deactivatePaystackSubaccount,
@@ -348,7 +349,7 @@ authRouter.post(
       const result = await query<{
         id: string;
         email: string;
-        password_hash: string;
+        password_hash: string | null;
         role: string;
         store_id: string | null;
         store_name: string | null;
@@ -377,7 +378,9 @@ authRouter.post(
       const user = result.rows[0]!;
 
       // --- Verify password ---
-      const valid = await verifyPassword(user.password_hash, password as string);
+      // Accounts created with Google have no password hash, so password login
+      // fails the same way as a wrong password (no hint that the account exists).
+      const valid = user.password_hash !== null && (await verifyPassword(user.password_hash, password as string));
       if (!valid) {
         const body: ApiError = {
           ok: false,
@@ -411,6 +414,182 @@ authRouter.post(
         ok: false,
         code: 'INTERNAL_ERROR',
         message: 'An error occurred during login.',
+      };
+      return res.status(500).json(body);
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// POST /api/auth/google
+// ---------------------------------------------------------------------------
+
+const googleInputSchema = Joi.object({
+  credential: Joi.string().max(4096).required(),
+}).unknown(false);
+
+interface GoogleUserRow {
+  id: string;
+  email: string;
+  role: string;
+  store_id: string | null;
+  store_name: string | null;
+  store_slug: string | null;
+  created_at: Date;
+}
+
+const USER_BY_ID_SQL = `SELECT u.id, u.email, u.role, u.store_id,
+        s.name AS store_name, s.slug AS store_slug, u.created_at
+ FROM users u
+ LEFT JOIN stores s ON s.id = u.store_id
+ WHERE u.id = $1`;
+
+/**
+ * Sign in or sign up with a Google ID token.
+ *
+ * The browser sends the token Google gave it; this endpoint verifies it with
+ * Google's public keys, then finds or creates the matching Quedger account and
+ * starts the same server-side session as password login.
+ *
+ * Matching order:
+ *  1. google_sub matches an existing user  -> sign in
+ *  2. verified email matches an existing user -> link google_sub, sign in
+ *  3. otherwise -> create a store and a merchant user (no password)
+ */
+authRouter.post(
+  '/google',
+  authSlowDown,
+  authLimiter,
+  async (req: Request, res: Response) => {
+    try {
+      if (!isGoogleSignInConfigured()) {
+        return res.status(503).json({
+          ok: false,
+          code: 'GOOGLE_SIGNIN_UNAVAILABLE',
+          message: 'Google sign-in is not available right now.',
+        } satisfies ApiError);
+      }
+
+      const { value, error } = googleInputSchema.validate(req.body, { convert: false });
+      if (error) {
+        return res.status(400).json({
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          message: 'A Google credential is required.',
+        } satisfies ApiError);
+      }
+
+      // --- Verify the token with Google (signature, issuer, expiry, audience) ---
+      let profile;
+      try {
+        profile = await verifyGoogleCredential(value.credential as string);
+      } catch {
+        return res.status(401).json({
+          ok: false,
+          code: 'INVALID_GOOGLE_TOKEN',
+          message: 'Google sign-in failed. Please try again.',
+        } satisfies ApiError);
+      }
+
+      // An unverified Google email must never be matched to an existing account.
+      if (!profile.emailVerified) {
+        return res.status(401).json({
+          ok: false,
+          code: 'GOOGLE_EMAIL_UNVERIFIED',
+          message: 'Your Google email address is not verified.',
+        } satisfies ApiError);
+      }
+
+      const normalizedEmail = profile.email.trim().toLowerCase();
+      let userId: string | null = null;
+
+      // --- 1. Existing account already linked to this Google account ---
+      const bySub = await query<{ id: string }>('SELECT id FROM users WHERE google_sub = $1', [profile.sub]);
+      if (bySub.rows.length > 0) {
+        userId = bySub.rows[0]!.id;
+      }
+
+      // --- 2. Existing account with the same verified email: link it ---
+      if (!userId) {
+        const byEmail = await query<{ id: string; google_sub: string | null }>(
+          'SELECT id, google_sub FROM users WHERE email = $1',
+          [normalizedEmail],
+        );
+        if (byEmail.rows.length > 0) {
+          const existing = byEmail.rows[0]!;
+          if (existing.google_sub && existing.google_sub !== profile.sub) {
+            // Email is already linked to a different Google account — refuse.
+            return res.status(409).json({
+              ok: false,
+              code: 'VALIDATION_ERROR',
+              message: 'Could not sign in with this Google account.',
+            } satisfies ApiError);
+          }
+          await query('UPDATE users SET google_sub = $1, updated_at = NOW() WHERE id = $2', [profile.sub, existing.id]);
+          userId = existing.id;
+        }
+      }
+
+      // --- 3. New account: create store + user in one transaction ---
+      if (!userId) {
+        const baseName = (profile.givenName ?? normalizedEmail.split('@')[0] ?? 'My').trim();
+        const storeName = `${baseName}'s Store`.substring(0, STORE_NAME_MAX);
+        const baseSlug = generateSlug(storeName);
+
+        const client = await getClient();
+        try {
+          await client.query('BEGIN');
+
+          let finalSlug = baseSlug;
+          const taken = await client.query('SELECT id FROM stores WHERE slug = $1', [finalSlug]);
+          if (taken.rows.length > 0) {
+            finalSlug = `${baseSlug}-${crypto.randomBytes(4).toString('hex')}`.substring(0, STORE_SLUG_MAX);
+          }
+
+          const storeResult = await client.query<{ id: string }>(
+            `INSERT INTO stores (id, name, slug) VALUES ($1, $2, $3) RETURNING id`,
+            [crypto.randomUUID(), storeName, finalSlug],
+          );
+          const userResult = await client.query<{ id: string }>(
+            `INSERT INTO users (email, password_hash, role, store_id, google_sub)
+             VALUES ($1, NULL, 'merchant', $2, $3)
+             RETURNING id`,
+            [normalizedEmail, storeResult.rows[0]!.id, profile.sub],
+          );
+          userId = userResult.rows[0]!.id;
+
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => undefined);
+          throw err;
+        } finally {
+          client.release();
+        }
+      }
+
+      // --- Load the user and start the session ---
+      const userResult = await query<GoogleUserRow>(USER_BY_ID_SQL, [userId]);
+      const row = userResult.rows[0]!;
+
+      await regenerateSession(req, row.id);
+
+      const authUser: AuthUser = {
+        id: row.id,
+        email: row.email,
+        role: row.role as AuthUser['role'],
+        storeId: row.store_id,
+        storeName: row.store_name,
+        storeSlug: row.store_slug,
+        createdAt: row.created_at.toISOString(),
+      };
+      const body: ApiSuccess<AuthSession> = { ok: true, data: { user: authUser } };
+      return res.status(200).json(body);
+    } catch (err) {
+      console.error('[auth] google error:', err instanceof Error ? err.message : String(err));
+      const body: ApiError = {
+        ok: false,
+        code: 'INTERNAL_ERROR',
+        message: 'An error occurred during Google sign-in.',
       };
       return res.status(500).json(body);
     }

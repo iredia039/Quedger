@@ -22,6 +22,7 @@ interface AuthContextValue {
     storeName: string,
     payout?: { bankCode: string; accountNumber: string; accountName: string; consent: boolean },
   ) => Promise<boolean>;
+  loginWithGoogle: (credential: string) => Promise<boolean>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -87,6 +88,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return false;
   }, []);
 
+  const loginWithGoogle = useCallback(async (credential: string): Promise<boolean> => {
+    setError(null);
+    setLoading(true);
+    const res = await api.auth.google(credential);
+    setLoading(false);
+    if (res.ok) {
+      // Session is regenerated on the server, so drop any CSRF token bound to the old one.
+      resetCsrfToken();
+      setUser(res.data.user);
+      return true;
+    }
+    setError(res.message);
+    return false;
+  }, []);
+
   const logout = useCallback(async () => {
     setError(null);
     await api.auth.logout();
@@ -97,7 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearError = useCallback(() => setError(null), []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, error, login, register, logout, clearError }}>
+    <AuthContext.Provider value={{ user, loading, error, login, register, loginWithGoogle, logout, clearError }}>
       {children}
     </AuthContext.Provider>
   );

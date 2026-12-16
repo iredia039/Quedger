@@ -46,7 +46,15 @@ export default defineConfig(({ mode }) => {
   // VITE_USE_MOCKS before the bundle is assembled.  Also check process.env
   // so the flag can be passed on the CLI: VITE_USE_MOCKS=true pnpm dev
   const env = loadEnv(mode, process.cwd(), '');
+  // Never activate the mock API redirect under vitest: tests stub fetch or
+  // mock the api module themselves, and a locally enabled VITE_USE_MOCKS
+  // (.env.local) must not leak into the test run and swap in mockApi.
+  // Production builds must also never bundle the mock API — restrict mock
+  // mode to the development server/preview so a stale local flag cannot
+  // ship a frontend that calls fake data instead of the backend.
   const useMocks =
+    !process.env.VITEST &&
+    mode === 'development' &&
     (env.VITE_USE_MOCKS ?? process.env.VITE_USE_MOCKS) === 'true';
 
   return {

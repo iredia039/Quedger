@@ -362,6 +362,10 @@ export function AssistantPage() {
         <div>
           <h1 className="page-title">AI Assistant</h1>
           <p className="page-subtitle">Ask questions about your store's performance and inventory.</p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Read-only analytics: the assistant explains verified store data and cannot modify
+            products, stock, orders, payments, or settings. Exact figures come from your dashboard data.
+          </p>
         </div>
       </div>
 

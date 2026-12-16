@@ -458,6 +458,7 @@ pnpm dev
 | `NODE_ENV` | — | `development` / `test` / `production` |
 | `PORT` | — | Backend port (default: `3001`) |
 | `CORS_ORIGIN` | — | Allowed frontend origin (default: `http://localhost:5173`) |
+| `GOOGLE_CLIENT_ID` | — | Google OAuth Client ID for "Continue with Google". Must match the frontend's `VITE_GOOGLE_CLIENT_ID`. Unset = Google sign-in disabled (`POST /api/auth/google` returns 503). |
 | `CROSS_ORIGIN_COOKIES` | — | Set true when the browser calls a separate HTTPS API origin directly; leave false when Vercel proxies `/api` through the frontend origin |
 | `DB_SSL` | — | `true` to require TLS (required in production) |
 | `DB_POOL_MAX` | — | Maximum PostgreSQL connections per backend instance (default: `10`) |

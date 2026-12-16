@@ -5,9 +5,10 @@ import { api } from '../lib/api.js';
 import { PasswordInput } from '../components/ui/PasswordInput.tsx';
 import { ThemeToggle } from '../components/ui/ThemeToggle.tsx';
 import { Logo } from '../components/ui/Logo.tsx';
+import { GoogleSignInButton } from '../components/ui/GoogleSignInButton.tsx';
 
 export function RegisterPage() {
-  const { register, loading, error, clearError } = useAuth();
+  const { register, loginWithGoogle, loading, error, clearError } = useAuth();
   const navigate = useNavigate();
 
   const [storeName, setStoreName] = useState('');
@@ -85,6 +86,12 @@ export function RegisterPage() {
       accountName: accountName.trim(),
       consent: payoutConsent,
     } : undefined);
+    if (ok) navigate('/dashboard', { replace: true });
+  }
+
+  async function handleGoogle(credential: string) {
+    clearError();
+    const ok = await loginWithGoogle(credential);
     if (ok) navigate('/dashboard', { replace: true });
   }
 
@@ -206,6 +213,8 @@ export function RegisterPage() {
               {loading ? 'Creating account…' : payoutSetupLoading ? 'Loading registration details…' : 'Create account'}
             </button>
           </form>
+
+          <GoogleSignInButton onCredential={handleGoogle} disabled={loading} />
 
           <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
             Already have an account?{' '}

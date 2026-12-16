@@ -12,6 +12,11 @@ Mock API layer for `VITE_USE_MOCKS=true` mode.
 
 ## Switching on/off
 
+Mock mode is restricted to the development server (`vite dev`/`vite preview`).
+It is never active under vitest (tests stub the API client themselves) and
+never active in production builds, so a local `VITE_USE_MOCKS=true` cannot
+ship a frontend that calls fake data instead of the backend.
+
 **On** — add to `packages/frontend/.env.local`:
 ```
 VITE_USE_MOCKS=true
